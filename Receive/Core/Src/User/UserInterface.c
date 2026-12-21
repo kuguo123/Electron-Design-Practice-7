@@ -164,7 +164,7 @@ void OLED_SplitString(const char *str, uint16_t n)
 
 void OLED_Process()
 {
-  if((mstick % 100) == 0 && received)
+  if(received != 0)   //收到完整一帧就立即显示（不能等 mstick 窗口，UART_Process 随后会清 received）
   {
     OLED_Clear();
     uint8_t localbuffer[NEC_BUFFER_LENGTH];
