@@ -4,9 +4,9 @@
 // 全局变量
 volatile uint32_t nec_data = 0;   //本次数据，一个数据32B
 volatile uint8_t  nec_bit_cnt = 0;
-volatile uint8_t  nec_state = 0; // 0=准备接收引导码, 1=准备接收数据
+volatile uint8_t  nec_state = 0;  // 0=准备接收引导码, 1=准备接收数据
 volatile uint32_t high_time, low_time, period;
-volatile uint8_t  received = 0;
+volatile uint8_t  captured = 0;   //已收到数据
 
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
@@ -51,7 +51,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
       {
         nec_state = 0;
         // 此时 nec_data 即完整帧，可送入解析函数
-        received = 1;
+        captured = 1;
       }
     }
   }

@@ -100,6 +100,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_I2C1_Init();
   MX_CRC_Init();
+  MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 
   SysInit();
@@ -110,7 +111,9 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    
+    Receiver_Process();
+    OLED_Process();
+    UART_Process();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
