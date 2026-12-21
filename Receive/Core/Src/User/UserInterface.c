@@ -1,7 +1,10 @@
 #include "UserInterface.h"
 #include "Receiver.h"
+#include "oled.h"
 #include "stm32f103xb.h"
 #include "stm32f1xx_hal_tim.h"
+#include "tim.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -16,11 +19,29 @@ static uint8_t recv_overflow = 0;   //本行溢出标志：丢弃直到行尾
 static const char *tx_ptr = NULL;   
 static uint16_t tx_remain = 0;
 
+//OLED字符串缓存
+char OLEDBuffer1[OLED_COLS + 1];
+char OLEDBuffer2[OLED_COLS + 1];
+char OLEDBuffer3[OLED_COLS + 1];
+char OLEDBuffer4[OLED_COLS + 1];
+char OLEDBuffer5[OLED_COLS + 1];
+char OLEDBuffer6[OLED_COLS + 1];
+char OLEDBuffer7[OLED_COLS + 1];
+char OLEDBuffer8[OLED_COLS + 1];
+static char *const OLEDBufferTab[OLED_ROWS] = {
+  OLEDBuffer1, OLEDBuffer2, OLEDBuffer3, OLEDBuffer4,
+  OLEDBuffer5, OLEDBuffer6, OLEDBuffer7, OLEDBuffer8
+};
+
 void SysInit()
 {
   UART_RXInit();    //初始化UART接收
   OLED_Clear();
   OLED_Init();      //初始化OLED
+  HAL_TIM_Base_Start(&htim3);   //启动TIM3
+  HAL_TIM_IC_Start_IT(&htim3, TIM_CHANNEL_1);
+  HAL_TIM_IC_Start(&htim3, TIM_CHANNEL_2);
+  HAL_TIM_Base_Start_IT(&htim4);
 }
 
 // 启动一次长数据发送
@@ -90,7 +111,7 @@ void Receiver_Process()
     {
       recv_is_r = 0;
 
-      if(recv_overflow == 0)
+      if(recv_overflow == 0)    //没有溢出
       {
         recv_staging[BufferPointer] = '\0';   //字符串结束符
         // 只有上一帧已被消费时才提交，否则丢弃本帧，绝不覆盖未读的 ReceiverBuffer
@@ -101,9 +122,9 @@ void Receiver_Process()
         }
         BufferPointer = 0;                    //为下一帧做准备
       }
-      else
+      else    //溢出了
       {
-        // 超长行：整行丢弃并清空暂存区
+        // 丢弃并清空暂存区
         memset(recv_staging, 0, NEC_BUFFER_LENGTH);
         BufferPointer = 0;
         recv_overflow = 0;
@@ -112,9 +133,55 @@ void Receiver_Process()
   }
 }
 
+//屏幕最多显示21*8个 ASCII字符
+/*
+ * 字符串分段：把长度为 n 的字符串按每行 OLED_COLS(21) 个字符拆分到 OLEDBuffer1..8
+ *  - 最多容纳 21*8=168 个字符，超出部分截断
+ *  - 每行不足 21 字符的位置用空格补齐（显示时可直接整行覆盖旧内容）
+ *  - 每个缓冲区第 22 字节固定为 '\0'
+ */
+void OLED_SplitString(const char *str, uint16_t n)
+{
+  if(str == NULL)
+    n = 0;
+
+  for(uint8_t row = 0; row < OLED_ROWS; row++)
+  {
+    char *line = OLEDBufferTab[row];      //行起始地址，也就是输出小字符串的地址
+    uint16_t base = (uint16_t)row * OLED_COLS;  //在大字符串中，该行首列的偏移量
+    uint8_t col;  //列
+
+    for(col = 0; col < OLED_COLS; col++)
+    {
+      if(base + col < n && str[base + col] != '\0')   //在这一行、这一列的字符串不是\0
+        line[col] = str[base + col];
+      else
+        line[col] = '\0';     //补齐结束符
+    }
+    line[OLED_COLS] = '\0';   //最后一个一定是\0
+  }
+}
+
 void OLED_Process()
 {
-
+  if((mstick % 100) == 0 && received)
+  {
+    OLED_Clear();
+    uint8_t localbuffer[NEC_BUFFER_LENGTH];
+    uint16_t len = strlen((char*)ReceiverBuffer);
+    memcpy(localbuffer, ReceiverBuffer, len + 1);
+    OLED_SplitString((char*)localbuffer, len);
+    OLED_ShowString(1, 0, OLEDBuffer1, 1);
+    OLED_ShowString(1, 8, OLEDBuffer2, 1);
+    OLED_ShowString(1, 16, OLEDBuffer3, 1);
+    OLED_ShowString(1, 24, OLEDBuffer4, 1);
+    OLED_ShowString(1, 32, OLEDBuffer5, 1);
+    OLED_ShowString(1, 40, OLEDBuffer6, 1);
+    OLED_ShowString(1, 48, OLEDBuffer7, 1);
+    OLED_ShowString(1, 56, OLEDBuffer8, 1);
+    OLED_Refresh_DMA();
+  }
+  OLED_ProcessDMA();
 }
 
 //发送收到的数据，UTF-8编码
@@ -126,12 +193,13 @@ void UART_Process()
     uint16_t len = strlen((char*)ReceiverBuffer);
     if(len > NEC_BUFFER_LENGTH - 1)
       len = NEC_BUFFER_LENGTH - 1;
-    memcpy(tx_copy, ReceiverBuffer, len + 1);   // 拷入发送专用缓冲
-    received = 0;                               // 接收缓冲可以安全复用
-    UART_SendLong_Start(tx_copy, len);          // tx_ptr 指向 tx_copy，不再指向 ReceiverBuffer
+    memcpy(tx_copy, ReceiverBuffer, len + 1);     // 拷入发送专用缓冲
+    received = 0;                                 // 接收缓冲可以安全复用
+    UART_SendLong_Start(tx_copy, len);      //发送缓存副本
   }
   UART_SendLong_Poll();
 }
+
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   if(htim->Instance == TIM4)
