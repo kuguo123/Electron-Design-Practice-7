@@ -57,6 +57,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define Infrared_sender_Pin GPIO_PIN_0
+#define Infrared_sender_GPIO_Port GPIOA
+#define DE_RE_Pin GPIO_PIN_8
+#define DE_RE_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 
