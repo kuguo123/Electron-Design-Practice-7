@@ -112,7 +112,7 @@ int main(void)
   while (1)
   {
     Receiver_Process();
-    OLED_Process();
+    OLED_Process();   //绝对不能和下一行交换顺序
     UART_Process();
     /* USER CODE END WHILE */
 
