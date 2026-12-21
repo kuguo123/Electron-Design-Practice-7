@@ -1,0 +1,8 @@
+.exe
+/build
+*.o
+*.d
+*.elf
+*.hex
+*.map
+*.su
