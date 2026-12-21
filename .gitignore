@@ -6,3 +6,5 @@
 *.hex
 *.map
 *.su
+Send_STM32F103C8_1.0.0.dbgconf
+RTE_Components.h
