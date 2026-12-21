@@ -113,6 +113,27 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 }
 
 /* USER CODE BEGIN 1 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        if (Rx_infoFrame_len < sizeof(Rx_infoFrame_buf))
+        {
+            Rx_infoFrame_buf[Rx_infoFrame_len++] = Rx_byte;
+        }
 
+        Rx_LastByte_tick = HAL_GetTick();
+
+        HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART1)
+    {
+        HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
+    }
+}
 /* USER CODE END 1 */
 
