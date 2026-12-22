@@ -31,7 +31,7 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "MODBUS.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -63,11 +63,6 @@ void Error_Handler(void);
 #define DE_RE_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
-static uint8_t Rx_byte;
-static uint8_t Rx_infoFrame_buf[256];
-static uint8_t Tx_responseFrame_buf[5];
-static volatile uint16_t Rx_infoFrame_len = 0;
-static volatile uint32_t Rx_LastByte_tick = 0;
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

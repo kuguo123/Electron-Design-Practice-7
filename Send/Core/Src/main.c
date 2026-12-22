@@ -76,7 +76,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+	Vreg_Init();
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -99,6 +99,7 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+		InfoFrame_receive();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
