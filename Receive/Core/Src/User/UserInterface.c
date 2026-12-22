@@ -1,5 +1,6 @@
 #include "UserInterface.h"
 #include "Receiver.h"
+#include "ModbusPort.h"
 #include "oled.h"
 #include "stm32f103xb.h"
 #include "stm32f1xx_hal_tim.h"
@@ -35,7 +36,7 @@ static char *const OLEDBufferTab[OLED_ROWS] = {
 
 void SysInit()
 {
-  UART_RXInit();    //初始化UART接收
+  ModbusPort_Init();  //初始化 MODBUS RTU 从机并启动 USART1 单字节中断接收（取代原文本接收 UART_RXInit）
   OLED_Clear();
   OLED_Init();      //初始化OLED
   HAL_TIM_Base_Start(&htim3);   //启动TIM3
@@ -170,6 +171,7 @@ void OLED_Process()
     uint8_t localbuffer[NEC_BUFFER_LENGTH];
     uint16_t len = strlen((char*)ReceiverBuffer);
     memcpy(localbuffer, ReceiverBuffer, len + 1);
+    received = 0;   // 已拷入局部缓冲，释放 ReceiverBuffer 供下一帧使用（原由 UART_Process 清除）
     OLED_SplitString((char*)localbuffer, len);
     OLED_ShowString(1, 0, OLEDBuffer1, 1);
     OLED_ShowString(1, 8, OLEDBuffer2, 1);

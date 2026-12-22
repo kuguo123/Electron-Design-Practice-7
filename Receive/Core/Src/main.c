@@ -29,6 +29,7 @@
 /* USER CODE BEGIN Includes */
 
 #include "UserInterface.h"
+#include "ModbusPort.h"
 
 /* USER CODE END Includes */
 
@@ -113,7 +114,8 @@ int main(void)
   {
     Receiver_Process();
     OLED_Process();   //绝对不能和下一行交换顺序
-    UART_Process();
+    // UART1 改为 MODBUS RTU 从机轮询；原文本自动转发 UART_Process() 已停用，避免与 MODBUS 帧冲突
+    ModbusPort_Poll();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

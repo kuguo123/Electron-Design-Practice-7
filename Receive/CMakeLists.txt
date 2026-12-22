@@ -39,6 +39,8 @@ add_executable(${CMAKE_PROJECT_NAME}
     Core/Src/User/CodeTab.c
     Core/Src/User/UserInterface.c
     Core/Src/User/Receiver.c
+    Core/Src/User/ModbusPort.c
+    Core/ThirdParty/nanomodbus/nanomodbus.c
     )
 
 # Add STM32CubeMX generated sources
@@ -58,11 +60,13 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     ./Core/Inc/User
+    ./Core/ThirdParty/nanomodbus
 )
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
+    NMBS_USER_CONFIG
 )
 
 # Remove wrong libob.a library dependency when using cpp files

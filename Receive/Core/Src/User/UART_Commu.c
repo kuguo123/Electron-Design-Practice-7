@@ -1,4 +1,5 @@
 #include "UART_Commu.h"
+#include "ModbusPort.h"
 
 // 发送
 static UART_TxNode_TypeDef tx_queue[TX_QUEUE_DEPTH];
@@ -8,7 +9,6 @@ static uint8_t tx_busy = 0;   // 硬件是否正在发送
 
 // 接收
 uint8_t UART_RXBuffer[RX_BUF_SIZE];
-static uint8_t UART_RX[1];                   // HAL 单字节缓存
 static uint16_t UART_RX_Idx = 0;
 uint8_t UART_DataReady = 0;   // 主循环检测此标志
 uint8_t UART_RXOverFlow = 0;  // 缓冲区溢出！
@@ -191,15 +191,13 @@ void UART_SendMessage_Param(const char *format, ...)
 // 初始化
 void UART_RXInit(void)
 {
-  // 清空接收缓冲区
+  // 旧的 \r\n 文本行接收已停用：USART1 现由 ModbusPort 以单字节中断方式接收 MODBUS RTU 二进制帧。
+  // 保留此函数仅为兼容旧调用；请改用 ModbusPort_Init()。
   memset(UART_RXBuffer, 0, RX_BUF_SIZE);
   UART_RX_Idx = 0;
   UART_DataReady = 0;
   UART_RXOverFlow = 0;
   is_r = 0;
-
-  // 启动第一个接收中断（单字节）
-  HAL_UART_Receive_IT(&huart1, UART_RX, 1);
 }
 
 // 清空接收缓冲区
@@ -214,49 +212,8 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
   if (huart->Instance == USART1)
   {
-    // 上一包未处理，直接丢弃新字节
-    if (UART_DataReady)
-    {
-      HAL_UART_Receive_IT(&huart1, UART_RX, 1);
-      //UART_SendMessage("BUSY!\r\n", 7);
-      return;
-    }
-
-    uint8_t data = UART_RX[0];
-
-    // 普通字符：存进缓冲区
-    if (data != '\r' && data != '\n')
-    {
-      if (UART_RX_Idx < (RX_BUF_SIZE - 1)) { // 留1字节给 '\0'
-        UART_RXBuffer[UART_RX_Idx] = data;
-        UART_RX_Idx++;
-      }
-      else
-      {
-        // 溢出：重置
-        UART_RX_Idx = 0;
-        UART_RXOverFlow = 1;
-        UART_DeleteRXBuffer();
-      }
-      is_r = 0;
-    }
-    else if (data == '\r')
-    {
-      is_r = 1;
-    }
-    else if (data == '\n' && is_r == 1)
-    {
-      is_r = 0;
-      // 加结束符
-      UART_RXBuffer[UART_RX_Idx] = '\0';
-      // 置标志
-      UART_DataReady = 1;
-      // 清零 idx，为下一包做准备
-      UART_RX_Idx = 0;
-    }
-
-    // 重新开启下一次接收
-    HAL_UART_Receive_IT(&huart1, UART_RX, 1);
+    // USART1 接收已切换为 MODBUS RTU 二进制帧，交给 ModbusPort 环形缓冲区并重新开启接收
+    ModbusPort_HandleRxCplt(huart);
   }
 }
 
@@ -280,6 +237,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     tx_busy = 0;
     // 尝试重发队列中的当前包
     UART_SendNextFromQueue();
+    // MODBUS RTU 接收重新开启，否则一次帧错误/溢出后会永久收不到数据
+    ModbusPort_HandleError(huart);
   }
 }
 
