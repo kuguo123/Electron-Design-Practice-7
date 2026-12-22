@@ -11,11 +11,11 @@
 
 //Function code
 #ifdef __ENABLE_STD_FUNC_CODE__
-#define FRAME_READ_HOLD_REG 0x03
-#define FRAME_READ_IN_REG 0x04
-#define FRAME_SET_SINGLE_REG 0x06
-#define FRAME_SET_HOLD_REG_SINGLE 0x0F
-#define FRAME_SET_HOLD_REG_MUTI 0x10
+#define MASTER_READ_HOLD_REG 0x03
+#define MASTER_READ_IN_REG 0x04
+#define MASTER_SET_SINGLE_REG 0x06
+#define MASTER_SET_HOLD_REG_SINGLE 0x0F
+#define MASTER_SET_HOLD_REG_MUTI 0x10
 #endif
 
 #ifdef __ENABLE_SEND_FUNC_CODE__
@@ -46,7 +46,6 @@ static volatile uint32_t Rx_LastByte_tick = 0;
 
 //Virtual register
 static volatile uint16_t Vreg_group[48];
-static uint16_t Vreg_MaxAddr = 0x002F;
 /*
 Struct:
 0x00--0x1F	R/W	text
@@ -54,11 +53,13 @@ Struct:
 0x21	R/W  Command
 0x22	R		 Status
 0x23	R		 Sent byte counter
-0x24	R		 Last error status
+0x24	R		 Last error status(Disabled)
 0x25	R/W  Carrier freq(Disabled)
 0x26--0x2F	Reserved
 */
 
+#define VREG_MAXADDR 0x002F
+#define VREG_RESERVED_START 0x0026
 
 void InfoFrame_receive(void);
 void ResponseFrame_Err(uint8_t Err_code);
@@ -67,5 +68,7 @@ uint16_t InfoFrame_CRC_Calc(uint8_t * InfoFrame, uint16_t len);
 void VregData_read(void);
 void Vreg_Init(void);
 void VregData_write_singleByte(void);
+void Vreg_write_bytes(void);
+uint8_t Is_write_data_invalid(uint8_t Func_code);
 
 #endif
