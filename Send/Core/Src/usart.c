@@ -21,7 +21,10 @@
 #include "usart.h"
 
 /* USER CODE BEGIN 0 */
-
+extern uint8_t Rx_byte;
+extern volatile uint8_t Rx_infoFrame_buf[256];
+extern volatile uint16_t Rx_infoFrame_len;
+extern volatile uint32_t Rx_LastByte_tick;
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
@@ -83,6 +86,9 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+    /* USART1 interrupt Init */
+    HAL_NVIC_SetPriority(USART1_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspInit 1 */
 
   /* USER CODE END USART1_MspInit 1 */
@@ -106,6 +112,8 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     */
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_9|GPIO_PIN_10);
 
+    /* USART1 interrupt Deinit */
+    HAL_NVIC_DisableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspDeInit 1 */
 
   /* USER CODE END USART1_MspDeInit 1 */
@@ -132,7 +140,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART1)
     {
-        HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
+      HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
+			Rx_infoFrame_len = 0;
     }
 }
 /* USER CODE END 1 */

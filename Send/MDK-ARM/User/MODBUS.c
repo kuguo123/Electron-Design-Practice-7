@@ -1,5 +1,26 @@
 #include "MODBUS.h"
 
+uint8_t Rx_byte;
+volatile uint8_t Rx_infoFrame_buf[256];
+uint8_t Tx_responseFrame_buf[256];
+volatile uint8_t Tx_responseFrame_len = 0;
+volatile uint16_t Rx_infoFrame_len = 0;
+volatile uint32_t Rx_LastByte_tick = 0;
+
+//Virtual register
+static volatile uint16_t Vreg_group[48];
+/*
+Struct:
+0x00--0x1F	R/W	text
+0x20	R/W	 text	bytes(1Byte)
+0x21	R/W  Command
+0x22	R		 Status
+0x23	R		 Sent byte counter
+0x24	R		 Last error status(Disabled)
+0x25	R/W  Carrier freq(Disabled)
+0x26--0x2F	Reserved
+*/
+
 //Function: Receive, check and execute InfoFrame from master. 
 //Need DE Control
 void InfoFrame_receive(void)
@@ -20,34 +41,44 @@ void InfoFrame_receive(void)
 			break;
 	}
 		
-	
-	if((HAL_GetTick() - Rx_LastByte_tick >= 2) && (HAL_GetTick() - Rx_LastByte_tick < 4))//Need to adjust tick
+	//Receive info frame
+	/*	
+	It may case problem. 
+	if((HAL_GetTick() - Rx_LastByte_tick >= 2) && (HAL_GetTick() - Rx_LastByte_tick < 3))//Transmit err
 	{
-		ResponseFrame_Err(0x00);//Need err code
+			Rx_infoFrame_len = 0;//Abandon the frame
 	}
-	else if(Rx_infoFrame_len > 0 && (HAL_GetTick() - Rx_LastByte_tick >= 4))
+	else
+	*/
+	if(Rx_infoFrame_len > 0 && (HAL_GetTick() - Rx_LastByte_tick >= 5))
 	{
+		//Check infoframe
 		if(Rx_infoFrame_len < 4)
-			ResponseFrame_Err(0x00);//Need err code
+			Rx_infoFrame_len = 0;
 		else if(Is_InfoFrame_CRC_Err(Rx_infoFrame_buf, Rx_infoFrame_len))
-			Rx_infoFrame_len = 0;//Abandon the frame
-		else if(Rx_infoFrame_buf[0] != SLAVE_ADDR)
-			Rx_infoFrame_len = 0;//Abandon the frame
+			Rx_infoFrame_len = 0;
+		else if(Rx_infoFrame_buf[0] != SLAVE_ADDR && Rx_infoFrame_buf[0] != 0x00)
+			Rx_infoFrame_len = 0;
+		//Check function code and conduct
 		else
 		{
 			switch(Rx_infoFrame_buf[1])
 			{
 				case MASTER_GET_CUR_STATUS:
 					VregData_read();
+					Rx_infoFrame_len = 0;
 					break;
 				case MASTER_WRITE_SINGLE_BYTE:
 					VregData_write_singleByte();
+					Rx_infoFrame_len = 0;
 					break;
 				case MASTER_WRITE_BYTES:
 					Vreg_write_bytes();
+					Rx_infoFrame_len = 0;
 					break;
 				default:
 					ResponseFrame_Err(SLAVE_BAD_FUNC_CODE);
+					Rx_infoFrame_len = 0;
 					break;
 			}
 		}
@@ -59,29 +90,35 @@ void InfoFrame_receive(void)
 //Function: Send error response frame
 void ResponseFrame_Err(uint8_t Err_code)
 {
-	Tx_responseFrame_buf[0] = SLAVE_ADDR;
-	Tx_responseFrame_buf[1] = 0x80 | Rx_infoFrame_buf[1];
-	Tx_responseFrame_buf[2] = Err_code;
-	
-	uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 5);
-	Tx_responseFrame_buf[3] = (uint8_t)crc >> 8;
-	Tx_responseFrame_buf[4] = (uint8_t)crc;
-	Tx_responseFrame_len = 5;
-	HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
-	Tx_responseFrame_len = 0;
+	if(Rx_infoFrame_buf[0])
+	{
+		//Set Err code
+		Tx_responseFrame_buf[0] = SLAVE_ADDR;
+		Tx_responseFrame_buf[1] = 0x80 | Rx_infoFrame_buf[1];
+		Tx_responseFrame_buf[2] = Err_code;
+		
+		//Set CRC16 and send the frame
+		uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 3);
+		Tx_responseFrame_buf[3] = (uint8_t)crc;
+		Tx_responseFrame_buf[4] = (uint8_t)(crc >> 8);
+		Tx_responseFrame_len = 5;
+		HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);
+		Tx_responseFrame_len = 0;
+	}
 }
 
-uint8_t Is_InfoFrame_CRC_Err(uint8_t * InfoFrame, uint16_t len)
+//Function: Conduct CRC16 check
+uint8_t Is_InfoFrame_CRC_Err(volatile uint8_t * InfoFrame, uint16_t len)
 {
-	if(InfoFrame_CRC_Calc(InfoFrame, len) == (uint16_t)((InfoFrame[len-2] << 8) | InfoFrame[len-1]))
+	
+	if(InfoFrame_CRC_Calc(InfoFrame, len-2) == (uint16_t)((InfoFrame[len-1] << 8) | InfoFrame[len-2]))
 		return 0;
 	else
 		return 1;
 }
 
 //Function: CRC16 Calc
-//Need validation
-uint16_t InfoFrame_CRC_Calc(uint8_t * InfoFrame, uint16_t len)
+uint16_t InfoFrame_CRC_Calc(volatile uint8_t * InfoFrame, uint16_t len)
 {
   uint16_t crc = 0xFFFF;
 
@@ -110,7 +147,7 @@ void Vreg_Init(void)
 		Vreg_group[cnt] = 0;
 }
 
-//Function: Read pointed data and send them to master. 
+//Function: Read pointed data and send them to master. (0x03)
 //Need DE control
 void VregData_read(void)
 {
@@ -119,38 +156,51 @@ void VregData_read(void)
 	{
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	}
+	else if(!Rx_infoFrame_buf[0])
+		;//Ignore broadcast message
 	else
 	{
-		uint16_t Vreg_St = ((uint16_t)Rx_infoFrame_buf[2] << 8) | Rx_infoFrame_buf[3];
-		uint16_t Vreg_End = Vreg_St + ((uint16_t)(Rx_infoFrame_buf[4] << 8) | Rx_infoFrame_buf[5]) - 1;
-		//Check register address
-		if(Vreg_St > VREG_MAXADDR || Vreg_End > VREG_MAXADDR)
+		//Check register address and quantity
+		if(Rx_infoFrame_buf[2])
+		{
 			ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
+		}
+		else if(!Rx_infoFrame_buf[5])
+			ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 		else
 		{
-			Tx_responseFrame_buf[0] = SLAVE_ADDR;
-			Tx_responseFrame_buf[1] = MASTER_GET_CUR_STATUS;
-			Tx_responseFrame_buf[2] = Vreg_End - Vreg_St + 1;
-			//Load register data to Tx
-			for(uint8_t cnt = 0; cnt < Vreg_End - Vreg_St + 1; cnt++)
+			uint16_t Vreg_St = ((uint16_t)Rx_infoFrame_buf[2] << 8) | Rx_infoFrame_buf[3];
+			uint16_t Vreg_End = Vreg_St + ((uint16_t)(Rx_infoFrame_buf[4] << 8) | Rx_infoFrame_buf[5]) - 1;
+			//Check register address
+			if(Vreg_St > VREG_MAXADDR || Vreg_End > VREG_MAXADDR)
+				ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
+			//Send data to master
+			else
 			{
-				Tx_responseFrame_buf[3 + cnt*2] = 0;
-				Tx_responseFrame_buf[3 + cnt*2 + 1] = (uint8_t)Vreg_group[Vreg_St + cnt];
+				Tx_responseFrame_buf[0] = SLAVE_ADDR;
+				Tx_responseFrame_buf[1] = MASTER_GET_CUR_STATUS;
+				Tx_responseFrame_buf[2] = (Vreg_End - Vreg_St + 1)*2;
+				//Load register data to Tx
+				for(uint8_t cnt = 0; cnt < Vreg_End - Vreg_St + 1; cnt++)
+				{
+					Tx_responseFrame_buf[3 + cnt*2] = 0;
+					Tx_responseFrame_buf[3 + cnt*2 + 1] = (uint8_t)Vreg_group[Vreg_St + cnt];
+				}
+				Tx_responseFrame_len = (Vreg_End-Vreg_St+1)*2 + 3;
+				//Set CRC16
+				uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, Tx_responseFrame_len);
+				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 3] = (uint8_t)crc;
+				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 4] = (uint8_t)(crc >> 8);
+				Tx_responseFrame_len += 2;
+					
+				HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 200);
+				Tx_responseFrame_len = 0;
 			}
-			Tx_responseFrame_len = (Vreg_End-Vreg_St+1)*2 + 3;
-			//Set CRC16
-			uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, Tx_responseFrame_len);
-			Tx_responseFrame_buf[Vreg_End + 1] = (uint8_t)(crc >> 8);
-			Tx_responseFrame_buf[Vreg_End + 2] = (uint8_t)crc;
-			Tx_responseFrame_len += 2;
-			
-			HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
-			Tx_responseFrame_len = 0;
 		}
 	}
 }
 
-//Function: Write a byte
+//Function: Write a byte(0x06)
 void VregData_write_singleByte(void)
 {
 	//Check length
@@ -165,41 +215,52 @@ void VregData_write_singleByte(void)
 		if(Vreg_addr > VREG_MAXADDR)
 			ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
 		else if(Vreg_addr >= VREG_RESERVED_START)
-			;//Ignored
-		else if(Is_write_data_invalid(MASTER_WRITE_SINGLE_BYTE))
+			ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
+		else if(Is_write_Vreg_invalid(MASTER_WRITE_SINGLE_BYTE))
+			ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
+		//Check data format
+		else if(Rx_infoFrame_buf[4])//Limit: 0x00-0xFF
 			ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 		else
 		{
 			//Write byte
-			Vreg_group[Vreg_addr] = (uint16_t)(((uint16_t)Rx_infoFrame_buf[4] << 8) | Rx_infoFrame_buf[5]);
+			Vreg_group[Vreg_addr] = Rx_infoFrame_buf[5];
 			
-			Tx_responseFrame_buf[0] = SLAVE_ADDR;
-			Tx_responseFrame_buf[1] = MASTER_WRITE_SINGLE_BYTE;
-			Tx_responseFrame_buf[2] = 0;
-			Tx_responseFrame_buf[3] = Rx_infoFrame_buf[3];
-			//Load register data to Tx
-			Tx_responseFrame_buf[4] = (uint8_t)(Vreg_group[(uint8_t)Vreg_addr] >> 8);
-			Tx_responseFrame_buf[5] = (uint8_t)Vreg_group[(uint8_t)Vreg_addr];
-			//Set CRC16
-			uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 6);
-			Tx_responseFrame_buf[6] = (uint8_t)(crc >> 8);
-			Tx_responseFrame_buf[7] = (uint8_t)crc;
-			Tx_responseFrame_len = 8;
-			
-			HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
-			Tx_responseFrame_len = 0;
+			if(Rx_infoFrame_buf[0])
+			{
+				Tx_responseFrame_buf[0] = SLAVE_ADDR;
+				Tx_responseFrame_buf[1] = MASTER_WRITE_SINGLE_BYTE;
+				Tx_responseFrame_buf[2] = 0;
+				Tx_responseFrame_buf[3] = Rx_infoFrame_buf[3];
+				//Load register data to Tx
+				Tx_responseFrame_buf[4] = (uint8_t)(Vreg_group[(uint8_t)Vreg_addr] >> 8);
+				Tx_responseFrame_buf[5] = (uint8_t)Vreg_group[(uint8_t)Vreg_addr];
+				//Set CRC16
+				uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 6);
+				Tx_responseFrame_buf[6] = (uint8_t)crc;
+				Tx_responseFrame_buf[7] = (uint8_t)(crc >> 8);
+				Tx_responseFrame_len = 8;
+				
+				HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
+				Tx_responseFrame_len = 0;
+			}
 		}
 	}
 }
 
-//Function: Write data
+//Function: Write data(0x10)
 void Vreg_write_bytes(void)
 {
 	//Check length
-	if(Rx_infoFrame_len != 13)
+	if(Rx_infoFrame_len < 9)
+		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
+	else if(Rx_infoFrame_len != 9 + Rx_infoFrame_buf[6])
 	{
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	}
+	//check register quantity
+	else if(!Rx_infoFrame_buf[6])
+		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	else
 	{
 		uint16_t Vreg_St = ((uint16_t)Rx_infoFrame_buf[2] << 8) | Rx_infoFrame_buf[3];
@@ -207,42 +268,58 @@ void Vreg_write_bytes(void)
 		//Check register address and data
 		if(Vreg_St > VREG_MAXADDR || Vreg_End > VREG_MAXADDR)
 			ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
-		else if(Vreg_St >= VREG_RESERVED_START)
-			;//Ignored
-		else if(Rx_infoFrame_buf[6] != Vreg_End - Vreg_St + 1)
+		else if(Vreg_End >= VREG_RESERVED_START || Vreg_St >= VREG_RESERVED_START)
+			ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
+		else if(Rx_infoFrame_buf[6] != 2*(Vreg_End - Vreg_St + 1))
 			ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
-		else if(Is_write_data_invalid(MASTER_WRITE_BYTES))
+		else if(Is_write_Vreg_invalid(MASTER_WRITE_BYTES))
 			ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 		else
 		{
-			//Write data
+			//check data format
+			uint8_t Is_data_incorrect = 0;
 			for(uint8_t cnt = 0;cnt < Vreg_End - Vreg_St + 1;cnt++)
 			{
-				Vreg_group[Vreg_St + cnt] = (uint16_t)(((uint16_t)Rx_infoFrame_buf[7 + cnt*2] << 8) | Rx_infoFrame_buf[7 + cnt*2 + 1]);
+				if(Rx_infoFrame_buf[7 + cnt*2])
+					Is_data_incorrect = 1;
 			}
 			
-			//Response
-			Tx_responseFrame_buf[0] = SLAVE_ADDR;
-			Tx_responseFrame_buf[1] = MASTER_WRITE_BYTES;
-			Tx_responseFrame_buf[2] = 0;
-			Tx_responseFrame_buf[3] = (uint8_t)Vreg_St;
-			Tx_responseFrame_buf[4] = 0;
-			Tx_responseFrame_buf[5] = (uint8_t)(Vreg_End - Vreg_St + 1);
-			//Set CRC16
-			uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 6);
-			Tx_responseFrame_buf[6] = (uint8_t)(crc >> 8);
-			Tx_responseFrame_buf[7] = (uint8_t)crc;
-			Tx_responseFrame_len = 8;
-			
-			HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
-			Tx_responseFrame_len = 0;
-			
+			if(Is_data_incorrect)
+				ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
+			else
+			{
+				//Write data
+				for(uint8_t cnt = 0;cnt < Vreg_End - Vreg_St + 1;cnt++)
+				{
+					Rx_infoFrame_buf[7 + cnt*2] = 0;
+					Vreg_group[Vreg_St + cnt] = (uint16_t)Rx_infoFrame_buf[7 + cnt*2 + 1];
+				}
+				
+				//Response
+				if(Rx_infoFrame_buf[0])
+				{
+					Tx_responseFrame_buf[0] = SLAVE_ADDR;
+					Tx_responseFrame_buf[1] = MASTER_WRITE_BYTES;
+					Tx_responseFrame_buf[2] = 0;
+					Tx_responseFrame_buf[3] = (uint8_t)Vreg_St;
+					Tx_responseFrame_buf[4] = 0;
+					Tx_responseFrame_buf[5] = (uint8_t)(Vreg_End - Vreg_St + 1);
+					//Set CRC16
+					uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, 6);
+					Tx_responseFrame_buf[6] = (uint8_t)crc;
+					Tx_responseFrame_buf[7] = (uint8_t)(crc >> 8);
+					Tx_responseFrame_len = 8;
+					
+					HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
+					Tx_responseFrame_len = 0;
+				}
+			}
 		}
 	}
 }
 
 //Function: check cmd
-uint8_t Is_write_data_invalid(uint8_t Func_code)
+uint8_t Is_write_Vreg_invalid(uint8_t Func_code)
 {
 	if(Func_code == MASTER_WRITE_SINGLE_BYTE)
 	{
@@ -263,7 +340,7 @@ uint8_t Is_write_data_invalid(uint8_t Func_code)
 	{
 		uint16_t Vreg_End = (((uint16_t)Rx_infoFrame_buf[2] << 8) | Rx_infoFrame_buf[3]) +\
 (((uint16_t)(Rx_infoFrame_buf[4] << 8) | Rx_infoFrame_buf[5])) - 1;
-		if(Vreg_End >= 20)
+		if(Vreg_End >= 0x20)
 			return 1;
 		else
 			return 0;

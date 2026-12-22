@@ -24,7 +24,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+extern uint8_t Rx_byte;
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/

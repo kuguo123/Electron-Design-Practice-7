@@ -1,12 +1,12 @@
 --cpu Cortex-M3
 "send\startup_stm32f103xb.o"
+"send\modbus.o"
 "send\main.o"
 "send\gpio.o"
 "send\tim.o"
 "send\usart.o"
 "send\stm32f1xx_it.o"
 "send\stm32f1xx_hal_msp.o"
-"send\modbus.o"
 "send\stm32f1xx_hal_gpio_ex.o"
 "send\stm32f1xx_hal_tim.o"
 "send\stm32f1xx_hal_tim_ex.o"
