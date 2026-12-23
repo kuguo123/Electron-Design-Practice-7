@@ -33,13 +33,47 @@ void InfoFrame_receive(void)
 	{
 		case 0:
 			break;
-		case 1:
-			;
+		case 1:		
+			//Check blank string
+			if(Vreg_group[0] == '\0')
+			{
+				Vreg_group[0x22] = 2;
+				Vreg_group[0x24] = 1;
+				Vreg_group[0x21] = 0;
+				break;
+			}
+			//Working
+			Vreg_group[0x22] = 1;
+			//Scan text bytes
+			Vreg_group[0x20] = 32;
+			for(uint8_t cnt = 0; cnt < 0x20; cnt++)
+			{
+				if(Vreg_group[cnt] == '\0')
+				{
+					Vreg_group[0x20] = cnt;
+					break;
+				}
+			}
+			;//Send to receiver
+			//Finish
+			for(uint8_t cnt = 0; cnt <= 0x1F; cnt++)
+				Vreg_group[cnt] = 0;
+			Vreg_group[0x22] = 0;
+			Vreg_group[0x21] = 0;
 			break;
 		case 2:
-			;
+			//Working
+			Vreg_group[0x22] = 1;
+			//Delete text and count
+			for(uint8_t cnt = 0; cnt <= 0x1F; cnt++)
+				Vreg_group[cnt] = 0;
+			Vreg_group[0x24] = 0;
+			Vreg_group[0x22] = 0;
+			Vreg_group[0x21] = 0;
 			break;
 		default:
+			Vreg_group[0x22] = 2;
+			Vreg_group[0x24] = 2;
 			Vreg_group[0x21] = 0;
 			break;
 	}
@@ -128,6 +162,7 @@ void InfoFrame_receive(void)
 //Function: Send error response frame
 void ResponseFrame_Err(uint8_t Err_code)
 {
+	//Ignore broadcast message
 	if(Rx_infoFrame_buf[0])
 	{
 		uint32_t Wait_Start = HAL_GetTick();
@@ -261,8 +296,10 @@ void VregData_read(void)
 //Function: Write a byte(0x06)
 void VregData_write_singleByte(void)
 {
+	if(Vreg_group[0x22] == 1)
+		ResponseFrame_Err(SLAVE_BUSY);	
 	//Check length
-	if(Rx_infoFrame_len != 11)
+	else if(Rx_infoFrame_len != 11)
 	{
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	}
@@ -319,8 +356,10 @@ void VregData_write_singleByte(void)
 //Function: Write data(0x10)
 void Vreg_write_bytes(void)
 {
+	if(Vreg_group[0x22] == 1)
+		ResponseFrame_Err(SLAVE_BUSY);	
 	//Check length
-	if(Rx_infoFrame_len < 9)
+	else if(Rx_infoFrame_len < 9)
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	else if(Rx_infoFrame_len != 9 + Rx_infoFrame_buf[6])
 	{
