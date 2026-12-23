@@ -92,6 +92,7 @@ int main(void)
   MX_TIM3_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+	HAL_TIM_Base_Start(&htim3);
 	HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
   /* USER CODE END 2 */
 

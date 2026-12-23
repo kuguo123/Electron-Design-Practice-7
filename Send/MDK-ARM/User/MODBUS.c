@@ -5,7 +5,8 @@ volatile uint8_t Rx_infoFrame_buf[256];
 uint8_t Tx_responseFrame_buf[256];
 volatile uint8_t Tx_responseFrame_len = 0;
 volatile uint16_t Rx_infoFrame_len = 0;
-volatile uint32_t Rx_LastByte_tick = 0;
+volatile uint16_t Rx_LastRTU_time = 0;
+volatile uint8_t Rx_ReceiveOvertime = 0;
 
 //Virtual register
 static volatile uint16_t Vreg_group[48];
@@ -41,50 +42,51 @@ void InfoFrame_receive(void)
 			break;
 	}
 		
-	//Receive info frame
-	/*	
-	It may case problem. 
-	if((HAL_GetTick() - Rx_LastByte_tick >= 2) && (HAL_GetTick() - Rx_LastByte_tick < 3))//Transmit err
+	uint16_t Rx_RTUtime_interval = Rx_RTU_interval(TIM3->CNT, Rx_LastRTU_time);
+	if(Rx_infoFrame_len)
 	{
-			Rx_infoFrame_len = 0;//Abandon the frame
-	}
-	else
-	*/
-	if(Rx_infoFrame_len > 0 && (HAL_GetTick() - Rx_LastByte_tick >= 5))
-	{
-		//Check infoframe
-		if(Rx_infoFrame_len < 4)
-			Rx_infoFrame_len = 0;
-		else if(Is_InfoFrame_CRC_Err(Rx_infoFrame_buf, Rx_infoFrame_len))
-			Rx_infoFrame_len = 0;
-		else if(Rx_infoFrame_buf[0] != SLAVE_ADDR && Rx_infoFrame_buf[0] != 0x00)
-			Rx_infoFrame_len = 0;
-		//Check function code and conduct
-		else
+		if(Rx_RTUtime_interval >=150 && Rx_RTUtime_interval < 350)
+			Rx_ReceiveOvertime = 1;
+		else if(Rx_RTUtime_interval >= 350)
 		{
-			switch(Rx_infoFrame_buf[1])
+			Rx_ReceiveOvertime = 0;
+			
+			//Check infoframe
+			if(Rx_infoFrame_len < 4)
+				Rx_infoFrame_len = 0;
+			else if(Is_InfoFrame_CRC_Err(Rx_infoFrame_buf, Rx_infoFrame_len))
+				Rx_infoFrame_len = 0;
+			else if(Rx_infoFrame_buf[0] != SLAVE_ADDR && Rx_infoFrame_buf[0] != 0x00)
+				Rx_infoFrame_len = 0;
+			//Check function code and conduct
+			else
 			{
-				case MASTER_GET_CUR_STATUS:
-					VregData_read();
-					Rx_infoFrame_len = 0;
-					break;
-				case MASTER_WRITE_SINGLE_BYTE:
-					VregData_write_singleByte();
-					Rx_infoFrame_len = 0;
-					break;
-				case MASTER_WRITE_BYTES:
-					Vreg_write_bytes();
-					Rx_infoFrame_len = 0;
-					break;
-				default:
-					ResponseFrame_Err(SLAVE_BAD_FUNC_CODE);
-					Rx_infoFrame_len = 0;
-					break;
+				switch(Rx_infoFrame_buf[1])
+				{
+					case MASTER_GET_CUR_STATUS:
+						VregData_read();
+						break;
+					case MASTER_WRITE_SINGLE_BYTE:
+						VregData_write_singleByte();
+						break;
+					case MASTER_WRITE_BYTES:
+						Vreg_write_bytes();
+						break;
+					default:
+						ResponseFrame_Err(SLAVE_BAD_FUNC_CODE);
+						break;
+				}
+				Rx_infoFrame_len = 0;
 			}
 		}
+		else
+			if(Rx_ReceiveOvertime)
+			{
+        Rx_infoFrame_buf[0] = Rx_infoFrame_buf[Rx_infoFrame_len-1];
+				Rx_ReceiveOvertime = 0;
+				Rx_infoFrame_len = 1; 
+			}
 	}
-	else
-		;//Wait for next byte
 }
 
 //Function: Send error response frame
@@ -92,6 +94,9 @@ void ResponseFrame_Err(uint8_t Err_code)
 {
 	if(Rx_infoFrame_buf[0])
 	{
+		while(Is_Tx_Busying)
+			;
+		
 		//Set Err code
 		Tx_responseFrame_buf[0] = SLAVE_ADDR;
 		Tx_responseFrame_buf[1] = 0x80 | Rx_infoFrame_buf[1];
@@ -102,7 +107,8 @@ void ResponseFrame_Err(uint8_t Err_code)
 		Tx_responseFrame_buf[3] = (uint8_t)crc;
 		Tx_responseFrame_buf[4] = (uint8_t)(crc >> 8);
 		Tx_responseFrame_len = 5;
-		HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);
+		if(HAL_UART_Transmit_IT(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len) == HAL_OK)
+			Is_Tx_Busying = 1;
 		Tx_responseFrame_len = 0;
 	}
 }
@@ -177,6 +183,9 @@ void VregData_read(void)
 			//Send data to master
 			else
 			{
+				while(Is_Tx_Busying)
+					;
+				
 				Tx_responseFrame_buf[0] = SLAVE_ADDR;
 				Tx_responseFrame_buf[1] = MASTER_GET_CUR_STATUS;
 				Tx_responseFrame_buf[2] = (Vreg_End - Vreg_St + 1)*2;
@@ -192,8 +201,9 @@ void VregData_read(void)
 				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 3] = (uint8_t)crc;
 				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 4] = (uint8_t)(crc >> 8);
 				Tx_responseFrame_len += 2;
-					
-				HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 200);
+				
+				if(HAL_UART_Transmit_IT(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len) == HAL_OK)
+					Is_Tx_Busying = 1;
 				Tx_responseFrame_len = 0;
 			}
 		}
@@ -228,6 +238,9 @@ void VregData_write_singleByte(void)
 			
 			if(Rx_infoFrame_buf[0])
 			{
+				while(Is_Tx_Busying)
+					;
+				
 				Tx_responseFrame_buf[0] = SLAVE_ADDR;
 				Tx_responseFrame_buf[1] = MASTER_WRITE_SINGLE_BYTE;
 				Tx_responseFrame_buf[2] = 0;
@@ -241,7 +254,8 @@ void VregData_write_singleByte(void)
 				Tx_responseFrame_buf[7] = (uint8_t)(crc >> 8);
 				Tx_responseFrame_len = 8;
 				
-				HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
+				if(HAL_UART_Transmit_IT(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len) == HAL_OK)
+					Is_Tx_Busying = 1;
 				Tx_responseFrame_len = 0;
 			}
 		}
@@ -298,6 +312,9 @@ void Vreg_write_bytes(void)
 				//Response
 				if(Rx_infoFrame_buf[0])
 				{
+					while(Is_Tx_Busying)
+						;
+					
 					Tx_responseFrame_buf[0] = SLAVE_ADDR;
 					Tx_responseFrame_buf[1] = MASTER_WRITE_BYTES;
 					Tx_responseFrame_buf[2] = 0;
@@ -310,7 +327,8 @@ void Vreg_write_bytes(void)
 					Tx_responseFrame_buf[7] = (uint8_t)(crc >> 8);
 					Tx_responseFrame_len = 8;
 					
-					HAL_UART_Transmit(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len, 100);//Delay may be incorrect
+					if(HAL_UART_Transmit_IT(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len) == HAL_OK)
+						Is_Tx_Busying = 1;
 					Tx_responseFrame_len = 0;
 				}
 			}
@@ -349,4 +367,14 @@ uint8_t Is_write_Vreg_invalid(uint8_t Func_code)
 	{
 		return 0;
 	}
+}
+
+//
+//TIM3: count 1 per T0.01
+uint16_t Rx_RTU_interval(uint16_t Current_RTU_time, uint16_t Last_RTU_time)
+{
+	if(Current_RTU_time >= Last_RTU_time)
+		return Current_RTU_time - Last_RTU_time;
+	else
+		return 65536 - Last_RTU_time + Current_RTU_time;//Result overflow? That's not my fault. 
 }

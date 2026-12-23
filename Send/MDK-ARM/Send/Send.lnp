@@ -1,6 +1,7 @@
 --cpu Cortex-M3
 "send\startup_stm32f103xb.o"
 "send\modbus.o"
+"send\infraredcom.o"
 "send\main.o"
 "send\gpio.o"
 "send\tim.o"

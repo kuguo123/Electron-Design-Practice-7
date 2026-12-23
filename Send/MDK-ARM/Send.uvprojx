@@ -397,6 +397,11 @@
               <FilePath>.\User\MODBUS.c</FilePath>
             </File>
             <File>
+              <FileName>InfraredCom.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\User\InfraredCom.c</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/main.c</FilePath>

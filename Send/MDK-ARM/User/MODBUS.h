@@ -39,6 +39,8 @@
 #define VREG_MAXADDR 0x002F
 #define VREG_RESERVED_START 0x0026
 
+extern volatile uint8_t Is_Tx_Busying;
+
 void InfoFrame_receive(void);
 void ResponseFrame_Err(uint8_t Err_code);
 uint8_t Is_InfoFrame_CRC_Err(volatile uint8_t * InfoFrame, uint16_t len);
@@ -48,5 +50,6 @@ void Vreg_Init(void);
 void VregData_write_singleByte(void);
 void Vreg_write_bytes(void);
 uint8_t Is_write_Vreg_invalid(uint8_t Func_code);
+uint16_t Rx_RTU_interval(uint16_t Current_RTU_time, uint16_t Last_RTU_time);
 
 #endif
