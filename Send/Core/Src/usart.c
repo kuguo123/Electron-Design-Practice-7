@@ -26,6 +26,7 @@ extern volatile uint8_t Rx_infoFrame_buf[256];
 extern volatile uint16_t Rx_infoFrame_len;
 extern volatile uint16_t Rx_LastRTU_time;
 extern volatile uint8_t Rx_ReceiveOvertime;
+extern volatile uint8_t Rx_FrameOverflow;
 
 volatile uint8_t Is_Tx_Busying = 0;
 /* USER CODE END 0 */
@@ -128,10 +129,14 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART1)
     {
-        if (Rx_infoFrame_len < sizeof(Rx_infoFrame_buf))
+        if(Rx_infoFrame_len < sizeof(Rx_infoFrame_buf))
         {
-            Rx_infoFrame_buf[Rx_infoFrame_len++] = Rx_byte;
+          Rx_infoFrame_buf[Rx_infoFrame_len++] = Rx_byte;
         }
+				else
+				{
+					Rx_FrameOverflow = 1;
+				}
 
         Rx_LastRTU_time = TIM3->CNT;
 
@@ -141,14 +146,15 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-  if (huart->Instance == USART1)
+  if(huart->Instance == USART1)
   { 
       Rx_infoFrame_len = 0;
       Rx_ReceiveOvertime = 0;
+			Rx_FrameOverflow = 0;
 
-      if (huart->RxState == HAL_UART_STATE_READY)
+      if(huart->RxState == HAL_UART_STATE_READY)
       {
-          (void)HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
+        (void)HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
       }
   }
 }
