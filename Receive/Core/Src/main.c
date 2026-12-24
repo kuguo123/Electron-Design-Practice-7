@@ -21,6 +21,9 @@
 #include "crc.h"
 #include "dma.h"
 #include "i2c.h"
+#include "oled.h"
+#include "stm32f1xx.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -105,6 +108,8 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   SysInit();
+  OLED_ShowString(0, 0, "123", 1);
+  OLED_Refresh_DMA();
 
   /* USER CODE END 2 */
 

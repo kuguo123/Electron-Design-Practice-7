@@ -10,7 +10,7 @@
 #include <string.h>
 
 uint16_t mstick = 0;  //1ms时钟
-uint8_t ReceiverBuffer[NEC_BUFFER_LENGTH] = {0};    //已完成的帧（就绪缓冲，UART只读）
+uint8_t ReceiverBuffer[NEC_BUFFER_LENGTH] = "20050108nsx\r\n";    //已完成的帧（就绪缓冲，UART只读）
 static uint8_t recv_staging[NEC_BUFFER_LENGTH];     //当前红外线正在接收的数据（接收器只写，遇到/r/n行尾才提交）
 static uint8_t tx_copy[NEC_BUFFER_LENGTH];          //发送副本（UART发送期间持有，与接收缓冲解耦）
 uint8_t BufferPointer = 0;    //正在写的缓冲区位（指向 recv_staging）
