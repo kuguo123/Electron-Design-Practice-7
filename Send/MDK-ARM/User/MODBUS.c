@@ -1,4 +1,5 @@
 #include "MODBUS.h"
+#include "InfraredCom.h"
 
 uint8_t Rx_byte;
 volatile uint8_t Rx_infoFrame_buf[256];
@@ -54,7 +55,7 @@ void InfoFrame_receive(void)
 					break;
 				}
 			}
-			;//Send to receiver
+			IR_SendRegisters();//Send to receiver
 			//Finish
 			for(uint8_t cnt = 0; cnt <= 0x1F; cnt++)
 				Vreg_group[cnt] = 0;
