@@ -25,9 +25,8 @@ extern uint8_t Rx_byte;
 extern volatile uint8_t Rx_infoFrame_buf[256];
 extern volatile uint16_t Rx_infoFrame_len;
 extern volatile uint16_t Rx_LastRTU_time;
-extern volatile uint8_t Rx_ReceiveOvertime;
-extern volatile uint8_t Rx_FrameOverflow;
 
+volatile uint8_t Is_Rx_infoFrame_finished = 0;
 volatile uint8_t Is_Tx_Busying = 0;
 /* USER CODE END 0 */
 
@@ -127,30 +126,36 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 /* USER CODE BEGIN 1 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1)
-    {
-        if(Rx_infoFrame_len < sizeof(Rx_infoFrame_buf))
-        {
-          Rx_infoFrame_buf[Rx_infoFrame_len++] = Rx_byte;
-        }
-				else
-				{
-					Rx_FrameOverflow = 1;
-				}
+  if (huart->Instance == USART1)
+  {
+		if(!Is_Rx_infoFrame_finished)
+		{
+			if(Rx_infoFrame_len && TIM3->CNT >= 150 + 100)
+				Rx_infoFrame_len = 0;
+			if(Rx_infoFrame_len < sizeof(Rx_infoFrame_buf))
+      {
+        Rx_infoFrame_buf[Rx_infoFrame_len] = Rx_byte;
+				Rx_infoFrame_len++;				
+			}
+			else
+				Rx_infoFrame_len = 0;
+		}
+    TIM3->CNT = 0;
+		__HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);
 
-        Rx_LastRTU_time = TIM3->CNT;
-
-        HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
-    }
+	}
+  HAL_UART_Receive_IT(&huart1, &Rx_byte, 1);
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
   if(huart->Instance == USART1)
   { 
+		if(!Is_Rx_infoFrame_finished)
+		{
       Rx_infoFrame_len = 0;
-      Rx_ReceiveOvertime = 0;
-			Rx_FrameOverflow = 0;
+			Is_Rx_infoFrame_finished = 0;
+		}
 
       if(huart->RxState == HAL_UART_STATE_READY)
       {
@@ -165,6 +170,24 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 	{
 		Is_Tx_Busying = 0;
 	}
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM3)
+    {
+        if (!Is_Rx_infoFrame_finished)
+        {
+            if (Rx_infoFrame_len >= 4)
+            {
+                Is_Rx_infoFrame_finished = 1;
+            }
+            else
+            {
+                Rx_infoFrame_len = 0;
+            }
+        }
+    }
 }
 /* USER CODE END 1 */
 
