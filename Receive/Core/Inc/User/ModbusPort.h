@@ -72,7 +72,7 @@ extern "C" {
  *          [1..64] 红外字符串数据，每寄存器 2 个 ASCII 字符（高字节在前）
  *          [65..71] 保留
  */
-#define MODBUS_HOLDING_REG_COUNT    72U
+#define MODBUS_HOLDING_REG_COUNT    128U
 
 /**
  * @brief 输入寄存器数量（FC04 只读）
