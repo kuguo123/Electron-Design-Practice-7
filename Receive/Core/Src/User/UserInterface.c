@@ -119,6 +119,7 @@ void Receiver_Process()
         if(received == 0)
         {
           memcpy(ReceiverBuffer, recv_staging, BufferPointer + 1);
+          ModbusPort_SetIRString(ReceiverBuffer, BufferPointer);   // 同步给 MODBUS 保持寄存器，主站可用 FC03 读取
           received = 1;                       //通知主循环：一帧接收完成
         }
         BufferPointer = 0;                    //为下一帧做准备

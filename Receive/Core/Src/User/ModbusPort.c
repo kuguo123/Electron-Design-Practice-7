@@ -371,6 +371,42 @@ static nmbs_error write_multiple_registers(uint16_t address, uint16_t quantity,
   return NMBS_ERROR_NONE;
 }
 
+/**
+ * @brief 把红外接收字符串打包写入保持寄存器区（主站用 FC03 读取）
+ * @param data 字符串数据（不要求以 '\0' 结尾）
+ * @param len  有效字符数
+ * @note  布局见 ModbusPort.h 声明处注释：
+ *          HoldingRegs[0] = len
+ *          HoldingRegs[1..] = 每寄存器两字节 ASCII，高字节在前，低字节在后
+ *        字符串最大长度受 (MODBUS_HOLDING_REG_COUNT - 1) * 2 限制；
+ *        超出部分截断并同步更新长度字段，保证主站按寄存器内容取到的字节数一致。
+ */
+void ModbusPort_SetIRString(const uint8_t *data, uint16_t len)
+{
+  if (data == NULL)
+    len = 0U;
+
+  /* 最多可存放 (寄存器数量 - 1) 个数据寄存器 × 2 字节 */
+  const uint16_t max_len = (uint16_t)((MODBUS_HOLDING_REG_COUNT - 1U) * 2U);
+  if (len > max_len)
+    len = max_len;
+
+  Modbus_HoldingRegs[0] = len;
+
+  /* 每 2 个字符打包进 1 个保持寄存器（Modbus 寄存器 16 位，网络字节序由协议栈处理） */
+  uint16_t used_regs = (uint16_t)((len + 1U) / 2U);
+  for (uint16_t i = 0U; i < used_regs; i++)
+  {
+    uint16_t hi = data[2U * i];
+    uint16_t lo = (uint16_t)((2U * i + 1U) < len ? data[2U * i + 1U] : 0U);
+    Modbus_HoldingRegs[1U + i] = (uint16_t)((hi << 8) | lo);
+  }
+
+  /* 清零上一帧遗留的数据寄存器，避免主站读到旧内容 */
+  for (uint16_t i = used_regs; i < (uint16_t)(MODBUS_HOLDING_REG_COUNT - 1U); i++)
+    Modbus_HoldingRegs[1U + i] = 0U;
+}
+
 /* ============================== 对外接口实现 ============================== */
 
 /**

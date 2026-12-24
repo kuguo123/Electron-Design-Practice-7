@@ -67,8 +67,12 @@ extern "C" {
  * @brief 保持寄存器数量（FC03 读 / FC06 写单个 / FC16 写多个）
  * @note  每个寄存器 16 位，地址范围 0 ~ MODBUS_HOLDING_REG_COUNT-1；
  *        数量增加会增大 BSS 占用（每个寄存器 2 字节）。
+ *        当前布局：
+ *          [0]     红外接收字符串长度（字节数，0~127）
+ *          [1..64] 红外字符串数据，每寄存器 2 个 ASCII 字符（高字节在前）
+ *          [65..71] 保留
  */
-#define MODBUS_HOLDING_REG_COUNT    32U
+#define MODBUS_HOLDING_REG_COUNT    72U
 
 /**
  * @brief 输入寄存器数量（FC04 只读）
@@ -169,6 +173,19 @@ void ModbusPort_HandleError(UART_HandleTypeDef *huart);
  * @retval 无
  */
 void ModbusPort_FlushRx(void);
+
+/**
+ * @brief  把一帧红外接收字符串写入保持寄存器区（供主站 FC03 读取）
+ * @param  data 字符串数据指针（不含结尾 '\0'）
+ * @param  len  字符串有效长度（字节）
+ * @note   写入布局：
+ *           HoldingRegs[0]     = len（长度）
+ *           HoldingRegs[1 + i] = 第 2i 个字符 << 8 | 第 2i+1 个字符
+ *                                （末尾不足 2 字节时低字节补 0）
+ *           其余数据寄存器清零，避免残留旧帧尾部。
+ *         调用时机：Receiver_Process() 收到完整 \r\n 行、提交到 ReceiverBuffer 时调用。
+ */
+void ModbusPort_SetIRString(const uint8_t *data, uint16_t len);
 
 #ifdef __cplusplus
 }
