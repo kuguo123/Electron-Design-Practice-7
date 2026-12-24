@@ -11,7 +11,7 @@ volatile uint8_t Rx_FrameOverflow = 0;
 static uint16_t Rx_Overtime_FrameStart = 0;
 
 //Virtual register
-static volatile uint16_t Vreg_group[48];
+volatile uint16_t Vreg_group[48];
 /*
 Struct:
 0x00--0x1F	R/W	text
@@ -253,7 +253,7 @@ void VregData_read(void)
 		else
 		{
 			uint16_t Vreg_St = ((uint16_t)Rx_infoFrame_buf[2] << 8) | Rx_infoFrame_buf[3];
-			uint16_t Vreg_End = Vreg_St + ((uint16_t)(Rx_infoFrame_buf[4] << 8) | Rx_infoFrame_buf[5]) - 1;
+			uint16_t Vreg_End = Vreg_St + (((uint16_t)(Rx_infoFrame_buf[4] << 8)) | Rx_infoFrame_buf[5]) - 1;
 			//Check register address
 			if(Vreg_St > VREG_MAXADDR || Vreg_End > VREG_MAXADDR)
 				ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
@@ -271,7 +271,7 @@ void VregData_read(void)
 				
 				Tx_responseFrame_buf[0] = SLAVE_ADDR;
 				Tx_responseFrame_buf[1] = MASTER_GET_CUR_STATUS;
-				Tx_responseFrame_buf[2] = (Vreg_End - Vreg_St + 1)*2;
+				Tx_responseFrame_buf[2] = 2*(Vreg_End - Vreg_St + 1);
 				//Load register data to Tx
 				for(uint8_t cnt = 0; cnt < Vreg_End - Vreg_St + 1; cnt++)
 				{
@@ -281,8 +281,8 @@ void VregData_read(void)
 				Tx_responseFrame_len = (Vreg_End-Vreg_St+1)*2 + 3;
 				//Set CRC16
 				uint16_t crc = InfoFrame_CRC_Calc(Tx_responseFrame_buf, Tx_responseFrame_len);
-				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 3] = (uint8_t)crc;
-				Tx_responseFrame_buf[Tx_responseFrame_buf[2] + 4] = (uint8_t)(crc >> 8);
+				Tx_responseFrame_buf[Tx_responseFrame_len] = (uint8_t)crc;
+				Tx_responseFrame_buf[Tx_responseFrame_len + 1] = (uint8_t)(crc >> 8);
 				Tx_responseFrame_len += 2;
 				
 				if(HAL_UART_Transmit_IT(&huart1, Tx_responseFrame_buf, Tx_responseFrame_len) == HAL_OK)
@@ -299,7 +299,7 @@ void VregData_write_singleByte(void)
 	if(Vreg_group[0x22] == 1)
 		ResponseFrame_Err(SLAVE_BUSY);	
 	//Check length
-	else if(Rx_infoFrame_len != 11)
+	else if(Rx_infoFrame_len != 8)
 	{
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	}

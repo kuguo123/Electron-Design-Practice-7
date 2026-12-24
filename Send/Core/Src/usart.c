@@ -166,3 +166,5 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 		Is_Tx_Busying = 0;
 	}
 }
+/* USER CODE END 1 */
+
