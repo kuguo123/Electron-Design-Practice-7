@@ -1,8 +1,11 @@
 #include "UserInterface.h"
+#include "Button.h"
 #include "Receiver.h"
 #include "ModbusPort.h"
+#include "main.h"
 #include "oled.h"
 #include "stm32f103xb.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "stm32f1xx_hal_tim.h"
 #include "tim.h"
 #include <stddef.h>
@@ -19,6 +22,18 @@ static uint8_t recv_is_r = 0;       //辅助处理 \r\n：上一字节是否为 
 static uint8_t recv_overflow = 0;   //本行溢出标志：丢弃直到行尾
 static const char *tx_ptr = NULL;   
 static uint16_t tx_remain = 0;
+Key_TypeDef up_key, down_key;
+/* 3 条历史消息：Buffer1=最新，Buffer2=上一条，Buffer3=最早 */
+uint8_t OLEDMsgBuffer1[NEC_BUFFER_LENGTH], OLEDMsgBuffer2[NEC_BUFFER_LENGTH], OLEDMsgBuffer3[NEC_BUFFER_LENGTH];
+#define OLED_MSG_HISTORY_MAX   3U
+static uint8_t *const OLEDMsgBufferTab[OLED_MSG_HISTORY_MAX] = {
+  OLEDMsgBuffer1, OLEDMsgBuffer2, OLEDMsgBuffer3
+};
+static uint8_t history_count = 0U;   // 已保存的历史消息数量（0~3）
+static uint8_t history_pos = 0U;     // 当前查看位置：0=最新，1=上一条，2=最早
+static uint8_t oled_msg_dirty = 0U;  // 当前查看的消息需要重绘
+
+static void OLED_MessageUpdate(void);
 
 //OLED字符串缓存
 char OLEDBuffer1[OLED_COLS + 1];
@@ -43,6 +58,8 @@ void SysInit()
   HAL_TIM_IC_Start_IT(&htim3, TIM_CHANNEL_1);
   HAL_TIM_IC_Start(&htim3, TIM_CHANNEL_2);
   HAL_TIM_Base_Start_IT(&htim4);
+  Key_Init(&up_key, 20);
+  Key_Init(&down_key, 20);
 }
 
 // 启动一次长数据发送
@@ -135,6 +152,33 @@ void Receiver_Process()
   }
 }
 
+void GPIO_Process()
+{
+  if(up_key.LowPressFlag)
+  {
+    up_key.LowPressFlag = 0;
+    // 上翻：查看更早的一条消息（位置号增大，最多到 history_count-1）
+    if((uint8_t)(history_pos + 1U) < history_count)
+    {
+      history_pos++;
+      oled_msg_dirty = 1U;
+    }
+  }
+
+  if(down_key.LowPressFlag)
+  {
+    down_key.LowPressFlag = 0;
+    // 下翻：回到更新的一条消息（位置号减小，最小为 0=最新）
+    if(history_pos > 0U)
+    {
+      history_pos--;
+      oled_msg_dirty = 1U;
+    }
+  }
+
+  OLED_MessageUpdate();   // DMA 空闲时立即重绘；若正在刷新则等 OLED_Process() 再重试
+}
+
 //屏幕最多显示21*8个 ASCII字符
 /*
  * 字符串分段：把长度为 n 的字符串按每行 OLED_COLS(21) 个字符拆分到 OLEDBuffer1..8
@@ -164,27 +208,57 @@ void OLED_SplitString(const char *str, uint16_t n)
   }
 }
 
+/**
+ * @brief 将当前 history_pos 指向的消息显示到 OLED 并启动 DMA 刷新
+ * @note  仅当有重绘请求且 OLED DMA 空闲时执行；DMA 忙时保留 dirty 标志，
+ *        由下一轮主循环的 OLED_Process() 重试，避免在 DMA 传输中改 GRAM 导致撕裂。
+ */
+static void OLED_MessageUpdate(void)
+{
+  if(oled_msg_dirty == 0U || OLED_IsBusy())
+    return;
+
+  oled_msg_dirty = 0U;
+  const uint8_t *msg = OLEDMsgBufferTab[history_pos];
+  uint16_t len = strlen((const char *)msg);
+  if(len > NEC_BUFFER_LENGTH - 1U)
+    len = NEC_BUFFER_LENGTH - 1U;
+
+  OLED_Clear();
+  OLED_SplitString((const char *)msg, len);
+  OLED_ShowString(1, 0, OLEDBuffer1, 1);
+  OLED_ShowString(1, 8, OLEDBuffer2, 1);
+  OLED_ShowString(1, 16, OLEDBuffer3, 1);
+  OLED_ShowString(1, 24, OLEDBuffer4, 1);
+  OLED_ShowString(1, 32, OLEDBuffer5, 1);
+  OLED_ShowString(1, 40, OLEDBuffer6, 1);
+  OLED_ShowString(1, 48, OLEDBuffer7, 1);
+  OLED_ShowString(1, 56, OLEDBuffer8, 1);
+  OLED_Refresh_DMA();
+}
+
 void OLED_Process()
 {
-  if(received != 0)   //收到完整一帧就立即显示（不能等 mstick 窗口，UART_Process 随后会清 received）
+  if(received != 0)   //收到完整一帧就立即入库并显示
   {
-    OLED_Clear();
-    uint8_t localbuffer[NEC_BUFFER_LENGTH];
+    // 历史消息后移：Buffer1(最新) -> Buffer2，Buffer2 -> Buffer3，丢弃最早的 Buffer3
+    memcpy(OLEDMsgBuffer3, OLEDMsgBuffer2, NEC_BUFFER_LENGTH);
+    memcpy(OLEDMsgBuffer2, OLEDMsgBuffer1, NEC_BUFFER_LENGTH);
+
     uint16_t len = strlen((char*)ReceiverBuffer);
-    memcpy(localbuffer, ReceiverBuffer, len + 1);
-    received = 0;   // 已拷入局部缓冲，释放 ReceiverBuffer 供下一帧使用（原由 UART_Process 清除）
-    OLED_SplitString((char*)localbuffer, len);
-    OLED_ShowString(1, 0, OLEDBuffer1, 1);
-    OLED_ShowString(1, 8, OLEDBuffer2, 1);
-    OLED_ShowString(1, 16, OLEDBuffer3, 1);
-    OLED_ShowString(1, 24, OLEDBuffer4, 1);
-    OLED_ShowString(1, 32, OLEDBuffer5, 1);
-    OLED_ShowString(1, 40, OLEDBuffer6, 1);
-    OLED_ShowString(1, 48, OLEDBuffer7, 1);
-    OLED_ShowString(1, 56, OLEDBuffer8, 1);
-    OLED_Refresh_DMA();
+    if(len > NEC_BUFFER_LENGTH - 1U)
+      len = NEC_BUFFER_LENGTH - 1U;
+    memcpy(OLEDMsgBuffer1, ReceiverBuffer, len + 1U);   // 新消息放到 Buffer1
+    received = 0;   // 已拷入历史缓冲，释放 ReceiverBuffer 供下一帧使用
+
+    if(history_count < OLED_MSG_HISTORY_MAX)
+      history_count++;
+    history_pos = 0U;      // 新消息到达后自动回到最新一条
+    oled_msg_dirty = 1U;
   }
-  OLED_ProcessDMA();
+
+  OLED_ProcessDMA();       // 推进正在进行的 DMA 刷新
+  OLED_MessageUpdate();    // DMA 空闲后绘制当前查看的消息
 }
 
 //发送收到的数据，UTF-8编码
@@ -208,5 +282,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   if(htim->Instance == TIM4)
   {
     mstick = (mstick + 1) % 1000;
+    Key_Scan(&up_key, HAL_GPIO_ReadPin(OLED_UP_GPIO_Port, OLED_UP_Pin));
+    Key_Scan(&down_key, HAL_GPIO_ReadPin(OLED_DOWN_GPIO_Port, OLED_DOWN_Pin));
   }
 }

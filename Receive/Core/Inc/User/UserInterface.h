@@ -12,6 +12,7 @@
 
 void SysInit(void);
 void Receiver_Process(void);
+void GPIO_Process(void);
 void OLED_Process(void);
 void UART_Process(void);
 void OLED_SplitString(const char *str, uint16_t n);

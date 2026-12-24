@@ -21,9 +21,6 @@
 #include "crc.h"
 #include "dma.h"
 #include "i2c.h"
-#include "oled.h"
-#include "stm32f1xx.h"
-#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -118,6 +115,7 @@ int main(void)
   while (1)
   {
     Receiver_Process();
+    GPIO_Process();
     OLED_Process();   //绝对不能和下一行交换顺序
     // UART1 改为 MODBUS RTU 从机轮询；原文本自动转发 UART_Process() 已停用，避免与 MODBUS 帧冲突
     ModbusPort_Poll();
