@@ -3,23 +3,12 @@
 /* 寄存器表在 MODBUS.c 里定义 */
 extern volatile uint16_t Vreg_group[48];
 
-typedef enum
-{
-	IR_ST_IDLE = 0,
-	IR_ST_LEADER_MARK,
-	IR_ST_LEADER_SPACE,
-	IR_ST_BIT_MARK,
-	IR_ST_BIT_SPACE,
-	IR_ST_STOP_MARK,
-	IR_ST_FRAME_GAP
-} IR_State_t;
-
 static uint8_t ir_tx_buf[34];            /* 文本拷贝 + '\r' '\n'，每个字节一帧 */
 static volatile uint16_t ir_total = 0;   /* 总帧数 */
 static volatile uint16_t ir_index = 0;   /* 当前发送到第几帧 */
 static volatile uint8_t  ir_frame[4];    /* 当前帧：addr, ~addr, cmd, ~cmd */
 static volatile uint8_t  ir_bit = 0;     /* 当前帧发到第几位（0..31，低位先发） */
-static volatile uint8_t  ir_state = IR_ST_IDLE;
+volatile uint8_t  ir_state = IR_ST_IDLE;
 static volatile uint16_t ir_ticks = 0;   /* 当前段剩余节拍数 */
 static volatile uint16_t ir_frames_sent = 0;   /* 本次发送已发出的帧数 */
 
@@ -117,10 +106,8 @@ uint16_t IR_GetFrameCount(void)
 
 /* TIM2 更新中断（每个载波周期进一次，约 38kHz）
  * 中断入口在 stm32f1xx_it.c 的 TIM2_IRQHandler -> HAL_TIM_IRQHandler(&htim2)，会走到这里 */
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+void Ir_tim2_update(void)
 {
-	if (htim->Instance != TIM2)
-		return;
 	if (ir_state == IR_ST_IDLE)
 		return;
 	if (--ir_ticks != 0u)

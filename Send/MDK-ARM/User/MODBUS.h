@@ -3,6 +3,7 @@
 
 #include "main.h"
 #include "usart.h"
+#include "InfraredCom.h"
 
 #define SLAVE_ADDR 0x01
 

@@ -41,8 +41,20 @@
 #define IR_T_STOP_MARK        21u
 #define IR_T_FRAME_GAP        760u
 
+typedef enum
+{
+	IR_ST_IDLE = 0,
+	IR_ST_LEADER_MARK,
+	IR_ST_LEADER_SPACE,
+	IR_ST_BIT_MARK,
+	IR_ST_BIT_SPACE,
+	IR_ST_STOP_MARK,
+	IR_ST_FRAME_GAP
+} IR_State_t;
+
 uint8_t  IR_SendRegisters(void);   /* 1=启动成功，0=正在发/空串 */
 uint8_t  IR_IsBusy(void);          /* 1=还在发送 */
 uint16_t IR_GetFrameCount(void);   /* 本次已发出的帧数 */
+void Ir_tim2_update(void);
 
 #endif

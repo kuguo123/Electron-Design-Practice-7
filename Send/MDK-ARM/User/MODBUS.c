@@ -19,7 +19,7 @@ Struct:
 0x20	R/W	 text	bytes(1Byte)
 0x21	R/W  Command
 0x22	R		 Status
-0x23	R		 Sent byte counter
+0x23	R		 Sent frame counter
 0x24	R		 Last error status(Disabled)
 0x25	R/W  Carrier freq(Disabled)
 0x26--0x2F	Reserved
@@ -29,12 +29,18 @@ Struct:
 //Need DE Control
 void InfoFrame_receive(void)
 {
+	// Check send process.
+	if (Vreg_group[0x22] == 1 && !IR_IsBusy())
+	{
+    Vreg_group[0x23] = IR_GetFrameCount();
+    Vreg_group[0x22] = 0;
+	}	
 	//Send task detect
 	switch(Vreg_group[0x21])
 	{
 		case 0:
 			break;
-		case 1:		
+		case 1:	
 			//Check blank string
 			if(Vreg_group[0] == '\0')
 			{
@@ -55,11 +61,19 @@ void InfoFrame_receive(void)
 					break;
 				}
 			}
-			IR_SendRegisters();//Send to receiver
+			//Send to receiver
+			if(!IR_SendRegisters())
+			{
+				Vreg_group[0x22] = 2;
+				Vreg_group[0x24] = 1;
+			}
+			else
+			{
+				Vreg_group[0x22] = 1;
+				for(uint8_t cnt = 0; cnt <= 0x1F; cnt++)
+					Vreg_group[cnt] = 0;
+			}	
 			//Finish
-			for(uint8_t cnt = 0; cnt <= 0x1F; cnt++)
-				Vreg_group[cnt] = 0;
-			Vreg_group[0x22] = 0;
 			Vreg_group[0x21] = 0;
 			break;
 		case 2:
@@ -305,8 +319,10 @@ void Vreg_write_data(void)
 	if(Vreg_group[0x22] == 1)
 		ResponseFrame_Err(SLAVE_BUSY);	
 	//Check length/quantity
-	else if(Rx_infoFrame_buf[2] || Rx_infoFrame_buf[4])
+	else if(Rx_infoFrame_buf[2])
 		ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
+	else if(!Rx_infoFrame_buf[5] || Rx_infoFrame_buf[4])
+		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	else if(Rx_infoFrame_len != 9 + Rx_infoFrame_buf[6] || !Rx_infoFrame_buf[6])
 		ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
 	else
@@ -314,9 +330,21 @@ void Vreg_write_data(void)
 		uint16_t Vreg_St = Rx_infoFrame_buf[3];
 		uint16_t Vreg_End = Vreg_St + Rx_infoFrame_buf[5] - 1;
 		//Check register address and data
-		if((Vreg_End & 0xFF00) || Vreg_End >= 0x20)
+		if(Vreg_St == Vreg_End && Vreg_St == 0x21)
 		{
-			if(!(Vreg_St == Vreg_End && Vreg_St == 0x21))
+			if(Rx_infoFrame_buf[7])
+			{
+				ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
+				return;
+			}
+			else if(!(Rx_infoFrame_buf[8] == 1 || Rx_infoFrame_buf[8] == 2))
+			{
+				ResponseFrame_Err(SLAVE_ILLEGAL_VALUE);
+				return;
+			}
+		}
+		if(((Vreg_End & 0xFF00) || Vreg_End >= 0x20) && !(Vreg_St == Vreg_End && Vreg_St == 0x21))
+		{
 				ResponseFrame_Err(SLAVE_ILLEGAL_REG_ADDR);
 		}
 		else if(Rx_infoFrame_buf[6] != 2*(Vreg_End - Vreg_St + 1))

@@ -42,7 +42,7 @@ extern UART_HandleTypeDef huart1;
 void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-
+void Ir_tim2_update(void);
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus

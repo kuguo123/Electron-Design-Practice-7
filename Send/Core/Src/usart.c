@@ -174,7 +174,9 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-    if (htim->Instance == TIM3)
+		if (htim ->Instance == TIM2)
+				Ir_tim2_update();
+    else if (htim->Instance == TIM3)
     {
         if (!Is_Rx_infoFrame_finished)
         {
