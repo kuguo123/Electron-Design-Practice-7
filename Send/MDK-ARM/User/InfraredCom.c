@@ -3,7 +3,7 @@
 /* 寄存器表在 MODBUS.c 里定义 */
 extern volatile uint16_t Vreg_group[48];
 
-static uint8_t ir_tx_buf[34];            /* 文本拷贝 + '\r' '\n'，每个字节一帧 */
+static uint8_t ir_tx_buf[66];            /* 文本拷贝（最多 64 字节）+ '\r' '\n'，每个字节一帧 */
 static volatile uint16_t ir_total = 0;   /* 总帧数 */
 static volatile uint16_t ir_index = 0;   /* 当前发送到第几帧 */
 static volatile uint8_t  ir_frame[4];    /* 当前帧：addr, ~addr, cmd, ~cmd */
@@ -50,30 +50,43 @@ static void IR_HwInit(void)
 }
 
 /* 启动发送：把 Vreg_group[0x00..0x1F] 的文本发出去（非阻塞）
+ * 每个寄存器 16 位，按“低 8 位在前、高 8 位在后”拆成 2 个字节发送，
+ * 32 个寄存器最多 64 字节文本。
  * 返回 1 = 已启动；0 = 正在发送中 或 文本为空 */
 uint8_t IR_SendRegisters(void)
 {
-	uint8_t len;
+	uint16_t len;
 
 	if (ir_state != IR_ST_IDLE)
 		return 0;
 
-	/* 取长度：从 0x00 开始找 '\0'，找不到按 32 字节算 */
-	len = 32;
+	/* 取长度（字节）：按 低8位 -> 高8位 的顺序扫描，遇到 '\0' 即结束；找不到按 64 字节算 */
+	len = 64;
 	for (uint8_t i = 0; i < 32; i++)
 	{
-		if (Vreg_group[i] == '\0')
+		if ((Vreg_group[i] & 0x00FF) == 0)
 		{
-			len = i;
+			len = (uint16_t)i * 2;
+			break;
+		}
+		if ((Vreg_group[i] >> 8) == 0)
+		{
+			len = (uint16_t)i * 2 + 1;
 			break;
 		}
 	}
 	if (len == 0)
 		return 0;
 
-	/* 先把文本拷贝到自己的缓冲里：原程序调用后马上会清空寄存器，这里必须留副本 */
-	for (uint8_t i = 0; i < len; i++)
-		ir_tx_buf[i] = (uint8_t)Vreg_group[i];
+	/* 先把文本拷贝到自己的缓冲里：原程序调用后马上会清空寄存器，这里必须留副本
+	 * 字节顺序：寄存器 i 的低 8 位 = 第 2i 字节，高 8 位 = 第 2i+1 字节 */
+	for (uint16_t i = 0; i < len; i++)
+	{
+		if (i & 1u)
+			ir_tx_buf[i] = (uint8_t)(Vreg_group[i >> 1] >> 8);
+		else
+			ir_tx_buf[i] = (uint8_t)Vreg_group[i >> 1];
+	}
 	ir_tx_buf[len]     = '\r';
 	ir_tx_buf[len + 1] = '\n';
 
