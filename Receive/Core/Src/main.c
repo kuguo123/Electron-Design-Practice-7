@@ -105,7 +105,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   SysInit();
-  OLED_ShowString(0, 0, "123", 1);
+  //OLED_ShowString(0, 0, "123", 1);
   OLED_Refresh_DMA();
 
   /* USER CODE END 2 */

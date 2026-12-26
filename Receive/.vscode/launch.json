@@ -23,7 +23,7 @@
           ],
           "liveWatch": {
               "enabled": true,
-              "samplesPerSecond": 8
+              "samplesPerSecond": 2
           },
           "serverArgs": [
               "-c",
@@ -45,7 +45,7 @@
           "showDevDebugOutput": "parsed",
           "liveWatch": {
               "enabled": true,
-              "samplesPerSecond": 8
+              "samplesPerSecond": 2
           },
           "serverArgs": [
               "-c",

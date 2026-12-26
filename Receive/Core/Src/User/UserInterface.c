@@ -20,6 +20,13 @@ uint8_t BufferPointer = 0;    //正在写的缓冲区位（指向 recv_staging�
 uint8_t received = 0;       //接收到"/r/n"，认为主机传输完成
 static uint8_t recv_is_r = 0;       //辅助处理 \r\n：上一字节是否为 '\r'
 static uint8_t recv_overflow = 0;   //本行溢出标志：丢弃直到行尾
+/* 调试计数：定位“第1条正常、之后收不到”停在哪一级 */
+volatile uint32_t recv_commit_count = 0;    // 收到 \r\n 且成功提交 ReceiverBuffer 的次数
+volatile uint32_t recv_busy_drop_count = 0; // 收到 \r\n 时 received!=0 被丢弃的次数
+volatile uint32_t oled_consume_count = 0;   // OLED_Process 取走 received 的次数
+volatile uint32_t recv_invalid_frame_count = 0; // 地址/反码校验失败被丢弃的 NEC 帧数
+volatile uint32_t recv_lf_unpaired_count = 0;   // 收到 '\n' 但前一帧不是 '\r' 的次数
+volatile uint32_t recv_cr_count = 0;            // 成功解码出 '\r' 的次数
 static const char *tx_ptr = NULL;   
 static uint16_t tx_remain = 0;
 Key_TypeDef up_key, down_key;
@@ -87,6 +94,8 @@ static void UART_SendLong_Poll(void)
 
 void Receiver_Process()
 {
+  Receiver_IdleCheck();   //半帧超过20ms无新边沿则复位NEC状态机，避免残留状态吞掉下一帧
+
   if(captured == 1)
   {
     captured = 0;
@@ -102,6 +111,7 @@ void Receiver_Process()
     if(addr1 != NEC_ADDRESS || addr2 != (uint8_t)(~addr1) || data1 != (uint8_t)(~data2))
     {
       nec_data = 0;   //校验失败，丢弃
+      recv_invalid_frame_count++;
       return;
     }
 
@@ -124,6 +134,7 @@ void Receiver_Process()
     else if(data1 == '\r')    //这一次是'/r'
     {
       recv_is_r = 1;
+      recv_cr_count++;
     }
     else if(data1 == '\n' && recv_is_r == 1)    //收到连续的"/r/n"，有效数据
     {
@@ -138,6 +149,11 @@ void Receiver_Process()
           memcpy(ReceiverBuffer, recv_staging, BufferPointer + 1);
           ModbusPort_SetIRString(ReceiverBuffer, BufferPointer);   // 同步给 MODBUS 保持寄存器，主站可用 FC03 读取
           received = 1;                       //通知主循环：一帧接收完成
+          recv_commit_count++;
+        }
+        else
+        {
+          recv_busy_drop_count++;             // 调试：上一行未被 OLED_Process 取走
         }
         BufferPointer = 0;                    //为下一帧做准备
       }
@@ -148,6 +164,11 @@ void Receiver_Process()
         BufferPointer = 0;
         recv_overflow = 0;
       }
+    }
+    else if(data1 == '\n')    //收到了 '\n'，但前一帧不是 '\r'（或 '\r' 帧校验失败/丢失）
+    {
+      recv_lf_unpaired_count++;
+      recv_is_r = 0;
     }
   }
 }
@@ -250,6 +271,7 @@ void OLED_Process()
       len = NEC_BUFFER_LENGTH - 1U;
     memcpy(OLEDMsgBuffer1, ReceiverBuffer, len + 1U);   // 新消息放到 Buffer1
     received = 0;   // 已拷入历史缓冲，释放 ReceiverBuffer 供下一帧使用
+    oled_consume_count++;
 
     if(history_count < OLED_MSG_HISTORY_MAX)
       history_count++;
