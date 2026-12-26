@@ -33,6 +33,7 @@ void InfoFrame_receive(void)
 	if (Vreg_group[0x22] == 1 && !IR_IsBusy())
 	{
     Vreg_group[0x23] = IR_GetFrameCount();
+		Vreg_group[0x20] = Vreg_group[0x23] - 2;
     Vreg_group[0x22] = 0;
 	}	
 	//Send task detect
@@ -41,26 +42,8 @@ void InfoFrame_receive(void)
 		case 0:
 			break;
 		case 1:	
-			//Check blank string
-			if(Vreg_group[0] == '\0')
-			{
-				Vreg_group[0x22] = 2;
-				Vreg_group[0x24] = 1;
-				Vreg_group[0x21] = 0;
-				break;
-			}
 			//Working
 			Vreg_group[0x22] = 1;
-			//Scan text bytes
-			Vreg_group[0x20] = 32;
-			for(uint8_t cnt = 0; cnt < 0x20; cnt++)
-			{
-				if(Vreg_group[cnt] == '\0')
-				{
-					Vreg_group[0x20] = cnt;
-					break;
-				}
-			}
 			//Send to receiver
 			if(!IR_SendRegisters())
 			{
