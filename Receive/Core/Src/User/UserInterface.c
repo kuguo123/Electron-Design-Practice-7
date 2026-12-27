@@ -27,6 +27,8 @@ volatile uint32_t oled_consume_count = 0;   // OLED_Process 取走 received 的�
 volatile uint32_t recv_invalid_frame_count = 0; // 地址/反码校验失败被丢弃的 NEC 帧数
 volatile uint32_t recv_lf_unpaired_count = 0;   // 收到 '\n' 但前一帧不是 '\r' 的次数
 volatile uint32_t recv_cr_count = 0;            // 成功解码出 '\r' 的次数
+volatile uint32_t recv_empty_line_ignore_count = 0; // 忽略的空白行（连续/多余 \r\n）次数
+volatile uint32_t recv_nul_drop_count = 0;          // 忽略的 NUL(0x00) 数据帧次数（文本协议中非法）
 static const char *tx_ptr = NULL;   
 static uint16_t tx_remain = 0;
 Key_TypeDef up_key, down_key;
@@ -96,11 +98,9 @@ void Receiver_Process()
 {
   Receiver_IdleCheck();   //半帧超过20ms无新边沿则复位NEC状态机，避免残留状态吞掉下一帧
 
-  if(captured == 1)
+  uint32_t raw;
+  if(Receiver_GetFrame(&raw))   //从完成帧队列取一帧（与 ISR 移位寄存器分离，不会读到半帧）
   {
-    captured = 0;
-
-    uint32_t raw = nec_data;    //先读出，避免校验期间被中断改写
 
     // Receiver.c 中接收时右移、新位从最高位填入，因此第1个收到的位落在 bit0
     // NEC 帧顺序：地址(LSB先) -> 地址反码 -> 数据(LSB先) -> 数据反码
@@ -110,7 +110,7 @@ void Receiver_Process()
     uint8_t data2 = (uint8_t)((raw >> 24) & 0xFFU);  //第4个字节是数据的反码
     if(addr1 != NEC_ADDRESS || addr2 != (uint8_t)(~addr1) || data1 != (uint8_t)(~data2))
     {
-      nec_data = 0;   //校验失败，丢弃
+      //只丢弃主循环取出的这一帧，绝不回写 ISR 的移位寄存器
       recv_invalid_frame_count++;
       return;
     }
@@ -118,7 +118,11 @@ void Receiver_Process()
     // 缓冲装填：一帧数据流的结尾为 "\r\n"（不写入缓冲区，与 UART 接收处理一致）
     if(data1 != '\r' && data1 != '\n')  //有效数据
     {
-      if(recv_overflow == 0)    //没有溢出
+      if(data1 == 0x00U)    //'\0'不是文本协议里的有效字符，丢弃，避免提前截断字符串
+      {
+        recv_nul_drop_count++;
+      }
+      else if(recv_overflow == 0)    //没有溢出
       {
         if(BufferPointer < NEC_BUFFER_LENGTH - 1)   //留1字节给 '\0'
         {
@@ -140,14 +144,36 @@ void Receiver_Process()
     {
       recv_is_r = 0;
 
-      if(recv_overflow == 0)    //没有溢出
+      if(recv_overflow != 0)    //溢出了：整行丢弃并清空暂存区
       {
-        recv_staging[BufferPointer] = '\0';   //字符串结束符
+        memset(recv_staging, 0, NEC_BUFFER_LENGTH);
+        BufferPointer = 0;
+        recv_overflow = 0;
+      }
+      else if(BufferPointer == 0U)    //空行（多余的一对 \r\n）：不提交、不写 staging[0]
+      {
+        recv_empty_line_ignore_count++;
+      }
+      else    //没有溢出且行内有数据
+      {
+        uint8_t line_len = BufferPointer;      //本行有效字符数
+        recv_staging[line_len] = '\0';         //字符串结束符
+
+        // // 清理上一行更长时残留的尾部字节，避免调试时误把旧数据当成当前字符串
+        // if((uint16_t)line_len + 1U < NEC_BUFFER_LENGTH)
+        // {
+        //   memset(&recv_staging[line_len + 1U], 0, NEC_BUFFER_LENGTH - line_len - 1U);
+        // }
+
         // 只有上一帧已被消费时才提交，否则丢弃本帧，绝不覆盖未读的 ReceiverBuffer
         if(received == 0)
         {
-          memcpy(ReceiverBuffer, recv_staging, BufferPointer + 1);
-          ModbusPort_SetIRString(ReceiverBuffer, BufferPointer);   // 同步给 MODBUS 保持寄存器，主站可用 FC03 读取
+          memcpy(ReceiverBuffer, recv_staging, (size_t)line_len + 1U);
+          if((uint16_t)line_len + 1U < NEC_BUFFER_LENGTH)
+          {
+            memset(&ReceiverBuffer[line_len + 1U], 0, NEC_BUFFER_LENGTH - line_len - 1U);
+          }
+          ModbusPort_SetIRString(ReceiverBuffer, line_len);   // 同步给 MODBUS 保持寄存器，主站可用 FC03 读取
           received = 1;                       //通知主循环：一帧接收完成
           recv_commit_count++;
         }
@@ -156,13 +182,6 @@ void Receiver_Process()
           recv_busy_drop_count++;             // 调试：上一行未被 OLED_Process 取走
         }
         BufferPointer = 0;                    //为下一帧做准备
-      }
-      else    //溢出了
-      {
-        // 丢弃并清空暂存区
-        memset(recv_staging, 0, NEC_BUFFER_LENGTH);
-        BufferPointer = 0;
-        recv_overflow = 0;
       }
     }
     else if(data1 == '\n')    //收到了 '\n'，但前一帧不是 '\r'（或 '\r' 帧校验失败/丢失）

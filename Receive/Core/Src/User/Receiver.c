@@ -30,19 +30,44 @@
 #define NEC_IS_ZERO(v)           NEC_IS_IN((v), NEC_ZERO_MIN_US, NEC_ZERO_MAX_US)
 #define NEC_IS_ONE(v)            NEC_IS_IN((v), NEC_ONE_MIN_US, NEC_ONE_MAX_US)
 
+#define NEC_QUEUE_DEPTH          8U     /* 完成帧队列深度：可缓存 8 个 32 位 NEC 帧（约 0.5~0.8s 字符流） */
+
 // 全局变量
-volatile uint32_t nec_data = 0;   //本次数据，一个数据32B
+volatile uint32_t nec_data = 0;   //最近一帧完整数据（仅作调试观察，主循环不再直接读它做解码）
 volatile uint8_t  nec_bit_cnt = 0;
 //volatile uint8_t  nec_state = 0; // 0=准备接收引导码, 1=准备接收数据
 volatile uint8_t  nec_state = 0;  // 0=等待9ms引导低电平, 1=等待4.5ms引导高电平, 2=接收32位数据
 volatile uint32_t high_time, low_time, period;
-volatile uint8_t  captured = 0;   //已收到数据
+volatile uint8_t  captured = 0;   //完成帧队列非空标志（调试/兼容用，主循环通过 Receiver_GetFrame 取帧）
+
+/* ISR 内部移位寄存器：与“已完成帧”彻底分离，主循环永远不会读到这里正在移位的数据 */
+static volatile uint32_t nec_shift = 0;
+/* 完成帧环形队列：ISR 写 head，主循环读 tail */
+static volatile uint32_t nec_frame_queue[NEC_QUEUE_DEPTH];
+static volatile uint8_t  nec_q_head = 0, nec_q_tail = 0;
+volatile uint32_t nec_queue_drop_count = 0;  // 队列满导致丢弃的新帧数
 /* 调试用：最近一次捕获到的脉宽和错误计数，可在 Watch 中观察干扰出现在哪一段 */
 volatile uint16_t nec_dbg_high = 0, nec_dbg_low = 0;
 volatile uint32_t nec_err_count = 0;
 volatile uint32_t nec_capture_count = 0;   // TIM3 每次上升沿捕获回调计数
 volatile uint32_t nec_frame_count = 0;     // 成功收满 32 位并置 captured 的帧计数
+/* 最近一次错误发生时的现场：错误前所在状态 + 当时的两个脉宽，用于定位是哪条判据失败 */
+volatile uint8_t  nec_err_state = 0;
+volatile uint16_t nec_err_high = 0, nec_err_low = 0;
+volatile uint32_t nec_err_leader_count = 0; // 状态1：引导高/第0位突发不符
+volatile uint32_t nec_err_high_count = 0;   // 状态2：位间隔既非0也非1
+volatile uint32_t nec_err_low_count = 0;    // 状态2：数据突发低宽度异常
 static volatile uint32_t nec_last_capture_ms = 0;
+
+/* 记录错误现场（状态机各错误分支统一调用），再计数 +1 */
+#define NEC_RECORD_ERROR(count_var)          \
+  do {                                       \
+    nec_err_state = nec_state;               \
+    nec_err_high = (uint16_t)high_time;      \
+    nec_err_low  = (uint16_t)low_time;       \
+    (count_var)++;                           \
+    nec_err_count++;                         \
+  } while (0)
 
 // void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 // {
@@ -120,7 +145,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         {
           nec_state = 1;
           nec_bit_cnt = 0;
-          nec_data = 0;
+          nec_shift = 0;   //只清 ISR 自己的移位寄存器，不动已完成帧
         }
         break;
 
@@ -130,7 +155,7 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         {
           nec_state = 2;
           nec_bit_cnt = 0;
-          nec_data = 0;
+          nec_shift = 0;
         }
         else if(NEC_IS_LEADER_LOW(low_time))
         {
@@ -138,12 +163,12 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
           // 又正好是下一帧的 9ms 引导低：直接保留在状态1等待它的 4.5ms 高，
           // 避免错过紧随其后的有效帧。
           nec_state = 1;
-          nec_err_count++;
+          NEC_RECORD_ERROR(nec_err_leader_count);
         }
         else
         {
           nec_state = 0;   //不是标准引导码（如重复码/干扰），重新等待
-          nec_err_count++;
+          NEC_RECORD_ERROR(nec_err_leader_count);
         }
         break;
 
@@ -154,21 +179,21 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
           if(NEC_IS_ZERO(high_time))
           {
             // 逻辑 0
-            nec_data >>= 1; // LSB在前，右移腾出最高位
+            nec_shift >>= 1; // LSB在前，右移腾出最高位
             nec_bit_cnt++;
           }
           else if(NEC_IS_ONE(high_time))
           {
             // 逻辑 1
-            nec_data = (nec_data >> 1) | 0x80000000;
+            nec_shift = (nec_shift >> 1) | 0x80000000;
             nec_bit_cnt++;
           }
           else
           {
             // 高电平宽度既不是0也不是1，错误帧，丢弃并回到状态0等待下一帧引导码
+            NEC_RECORD_ERROR(nec_err_high_count);
             nec_state = 0;
             nec_bit_cnt = 0;
-            nec_err_count++;
             break;
           }
 
@@ -177,9 +202,25 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
           {
             nec_state = 0;
             nec_bit_cnt = 0;
-            nec_frame_count++;
-            // 此时 nec_data 即完整帧，可送入解析函数
-            captured = 1;
+
+            /* 帧完成：把移位寄存器中的 32 位锁存进环形队列。
+             * 不能在 ISR 里继续用同一个变量承接下一帧，否则主循环阻塞时
+             * 下一帧的引导码会清空/移位本帧数据，造成校验误判。
+             * 队列满时宁可丢弃新帧并计数，也不覆盖尚未取走的旧帧。 */
+            uint8_t next_head = (uint8_t)((nec_q_head + 1U) % NEC_QUEUE_DEPTH);
+            if(next_head != nec_q_tail)
+            {
+              nec_frame_queue[nec_q_head] = nec_shift;
+              nec_q_head = next_head;
+              nec_data = nec_shift;       //仅调试观察“最近一次完成帧”
+              nec_frame_count++;
+              captured = 1;
+            }
+            else
+            {
+              nec_queue_drop_count++;
+            }
+            nec_shift = 0;
           }
         }
         else if(NEC_IS_LEADER_LOW(low_time))
@@ -187,17 +228,17 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
           // 当前低电平不是数据位的 0.56ms 突发，而是下一帧的 9ms 引导低：
           // 说明本帧已经中途损坏。直接切到状态1，把当前低电平当作新帧引导，
           // 不能先回状态0再丢弃它，否则会把随后的有效帧也一起丢掉。
+          NEC_RECORD_ERROR(nec_err_low_count);
           nec_state = 1;
           nec_bit_cnt = 0;
-          nec_data = 0;
-          nec_err_count++;
+          nec_shift = 0;
         }
         else
         {
           // 低电平脉宽异常，错误帧，丢弃
+          NEC_RECORD_ERROR(nec_err_low_count);
           nec_state = 0;
           nec_bit_cnt = 0;
-          nec_err_count++;
         }
         break;
 
@@ -206,6 +247,30 @@ void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
         break;
     }
   }
+}
+
+/**
+ * @brief  主循环从完成帧队列取一帧
+ * @param  raw 输出：32 位 NEC 原始帧（地址 + 地址反码 + 数据 + 数据反码）
+ * @retval 1=取到一帧；0=队列为空
+ * @note   ISR 只写 head 和队列槽，主循环只改 tail；两个下标均为 uint8_t，
+ *         单次读写原子。队列空时顺便把 captured 清 0 仅供调试观察。
+ */
+uint8_t Receiver_GetFrame(uint32_t *raw)
+{
+  if(nec_q_tail == nec_q_head)
+  {
+    captured = 0;
+    return 0;
+  }
+
+  *raw = nec_frame_queue[nec_q_tail];
+  nec_q_tail = (uint8_t)((nec_q_tail + 1U) % NEC_QUEUE_DEPTH);
+
+  if(nec_q_tail == nec_q_head)
+    captured = 0;
+
+  return 1;
 }
 
 /**
