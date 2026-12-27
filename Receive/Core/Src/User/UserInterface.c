@@ -20,7 +20,7 @@ uint8_t BufferPointer = 0;    //正在写的缓冲区位（指向 recv_staging�
 uint8_t received = 0;       //接收到"/r/n"，认为主机传输完成
 static uint8_t recv_is_r = 0;       //辅助处理 \r\n：上一字节是否为 '\r'
 static uint8_t recv_overflow = 0;   //本行溢出标志：丢弃直到行尾
-/* 调试计数：定位“第1条正常、之后收不到”停在哪一级 */
+//调试计数：定位“第1条正常、之后收不到”停在哪一级
 volatile uint32_t recv_commit_count = 0;    // 收到 \r\n 且成功提交 ReceiverBuffer 的次数
 volatile uint32_t recv_busy_drop_count = 0; // 收到 \r\n 时 received!=0 被丢弃的次数
 volatile uint32_t oled_consume_count = 0;   // OLED_Process 取走 received 的次数
@@ -32,7 +32,7 @@ volatile uint32_t recv_nul_drop_count = 0;          // 忽略的 NUL(0x00) 数�
 static const char *tx_ptr = NULL;   
 static uint16_t tx_remain = 0;
 Key_TypeDef up_key, down_key;
-/* 3 条历史消息：Buffer1=最新，Buffer2=上一条，Buffer3=最早 */
+//3 条历史消息：Buffer1=最新，Buffer2=上一条，Buffer3=最早
 uint8_t OLEDMsgBuffer1[NEC_BUFFER_LENGTH], OLEDMsgBuffer2[NEC_BUFFER_LENGTH], OLEDMsgBuffer3[NEC_BUFFER_LENGTH];
 #define OLED_MSG_HISTORY_MAX   3U
 static uint8_t *const OLEDMsgBufferTab[OLED_MSG_HISTORY_MAX] = {

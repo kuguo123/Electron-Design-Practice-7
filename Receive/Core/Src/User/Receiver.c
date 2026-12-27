@@ -21,7 +21,7 @@
 #define NEC_ZERO_MAX_US          800U
 #define NEC_ONE_MIN_US           1250U
 #define NEC_ONE_MAX_US           2150U
-#define NEC_IDLE_TIMEOUT_MS      20U      /* 超过 20ms 没有新捕获边沿，认为半帧已作废 */
+#define NEC_IDLE_TIMEOUT_MS      20U      //超过 20ms 没有新捕获边沿，认为半帧已作废
 
 #define NEC_IS_IN(v, lo, hi)     (((v) >= (lo)) && ((v) <= (hi)))
 #define NEC_IS_LEADER_LOW(v)     NEC_IS_IN((v), NEC_LEADER_LOW_MIN_US, NEC_LEADER_LOW_MAX_US)
@@ -30,7 +30,7 @@
 #define NEC_IS_ZERO(v)           NEC_IS_IN((v), NEC_ZERO_MIN_US, NEC_ZERO_MAX_US)
 #define NEC_IS_ONE(v)            NEC_IS_IN((v), NEC_ONE_MIN_US, NEC_ONE_MAX_US)
 
-#define NEC_QUEUE_DEPTH          8U     /* 完成帧队列深度：可缓存 8 个 32 位 NEC 帧（约 0.5~0.8s 字符流） */
+#define NEC_QUEUE_DEPTH          8U     //完成帧队列深度：可缓存 8 个 32 位 NEC 帧（约 0.5~0.8s 字符流）
 
 // 全局变量
 volatile uint32_t nec_data = 0;   //最近一帧完整数据（仅作调试观察，主循环不再直接读它做解码）
@@ -40,18 +40,18 @@ volatile uint8_t  nec_state = 0;  // 0=等待9ms引导低电平, 1=等待4.5ms�
 volatile uint32_t high_time, low_time, period;
 volatile uint8_t  captured = 0;   //完成帧队列非空标志（调试/兼容用，主循环通过 Receiver_GetFrame 取帧）
 
-/* ISR 内部移位寄存器：与“已完成帧”彻底分离，主循环永远不会读到这里正在移位的数据 */
+//ISR 内部移位寄存器：与“已完成帧”彻底分离，主循环永远不会读到这里正在移位的数据
 static volatile uint32_t nec_shift = 0;
-/* 完成帧环形队列：ISR 写 head，主循环读 tail */
+//完成帧环形队列：ISR 写 head，主循环读 tail
 static volatile uint32_t nec_frame_queue[NEC_QUEUE_DEPTH];
 static volatile uint8_t  nec_q_head = 0, nec_q_tail = 0;
 volatile uint32_t nec_queue_drop_count = 0;  // 队列满导致丢弃的新帧数
-/* 调试用：最近一次捕获到的脉宽和错误计数，可在 Watch 中观察干扰出现在哪一段 */
+//调试用：最近一次捕获到的脉宽和错误计数，可在 Watch 中观察干扰出现在哪一段
 volatile uint16_t nec_dbg_high = 0, nec_dbg_low = 0;
 volatile uint32_t nec_err_count = 0;
 volatile uint32_t nec_capture_count = 0;   // TIM3 每次上升沿捕获回调计数
 volatile uint32_t nec_frame_count = 0;     // 成功收满 32 位并置 captured 的帧计数
-/* 最近一次错误发生时的现场：错误前所在状态 + 当时的两个脉宽，用于定位是哪条判据失败 */
+//最近一次错误发生时的现场：错误前所在状态 + 当时的两个脉宽，用于定位是哪条判据失败
 volatile uint8_t  nec_err_state = 0;
 volatile uint16_t nec_err_high = 0, nec_err_low = 0;
 volatile uint32_t nec_err_leader_count = 0; // 状态1：引导高/第0位突发不符
@@ -59,7 +59,7 @@ volatile uint32_t nec_err_high_count = 0;   // 状态2：位间隔既非0也非1
 volatile uint32_t nec_err_low_count = 0;    // 状态2：数据突发低宽度异常
 static volatile uint32_t nec_last_capture_ms = 0;
 
-/* 记录错误现场（状态机各错误分支统一调用），再计数 +1 */
+//记录错误现场（状态机各错误分支统一调用），再计数 +1
 #define NEC_RECORD_ERROR(count_var)          \
   do {                                       \
     nec_err_state = nec_state;               \
